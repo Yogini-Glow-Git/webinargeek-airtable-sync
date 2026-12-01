@@ -4,7 +4,20 @@ Ersetzt den Zap "Easy2 New Order -> Deals". Code: `lib/orders.js` (Logik), `lib/
 Verdrahtung in `server.js` (`POST /webhooks/easy2`, Header `X-Webhook-Topic: order_created`). Tests: `npm test`
 (24 Tests, Fixtures = echte Easy2-Orders 125/159/160 in `test/fixtures/`).
 
-**Stand: gebaut, NICHT deployed, Zap laeuft unveraendert.**
+**Stand 2026-12-01 (Korrektur eines veralteten "noch nicht deployed"-Vermerks):**
+`EASY2_ORDERS_MODE=live` ist seit ca. 2026-11-22/24 aktiv, `payment-script-v3.4.js`
+ist in beiden Automationen live (Stand 2026-12-01, inkl. neuem Zweig fuer den
+Hormon-Yoga-Downsell, siehe unten). **Offen/ungeklaert: ob der Zap "Easy2 New Order
+-> Deals" in Zapier tatsaechlich abgeschaltet wurde** — in keiner Session-Notiz
+findet sich eine explizite Bestaetigung dafuer (nur dass der Handler live schreibt).
+Zapier-Zugriff liegt nicht vor; das muss Pierre selbst im Zapier-UI pruefen/bestaetigen.
+Solange unklar, besteht das urspruengliche Risiko (Zap ueberschreibt Zweitbestellungen)
+weiter fort.
+
+**NEU (2026-12-01):** Eigener Zweig fuer das Hormon-Yoga-Ausbildung-Downsell-Produkt
+(490 EUR) — dieses Produkt hat NIE einen Closer-Stub (Direktkauf ohne Call), der
+Handler legt dafuer jetzt selbst Lead+Call(Platzhalter)+Deal an
+(`isHormonYogaDownsell`, Action `create_hormon_yoga`). Details siehe Commit `60c3f58`.
 
 ## Modus
 `EASY2_ORDERS_MODE` = `off` | `shadow` (Default) | `live`. Jeder andere Wert wird wie `shadow` behandelt.
@@ -69,12 +82,12 @@ Pro Order muss `[order-shadow]` `action` in {`already_applied`, `update`} zeigen
 Unterschiede in Feldern zeigen, die der Zap bewusst anders setzt (keine), und `paymentModelDerived` muss zum Deal passen.
 Jede `warnings`-Zeile ist zu klaeren, bevor es weitergeht.
 
-**Voraussetzung live:** `payment-script-v3.3.js` muss in beiden Automationen live sein (derzeit noch v3.2: bn_-Modelle ->
-"Unbekanntes payment_model", keine Raten).
+**Voraussetzung live:** ✅ erfuellt — `payment-script-v3.4.js` ist in beiden Automationen live (Stand 2026-12-01).
 
 **Umschalten (ein Fenster, mit Pierres Freigabe):**
-1. Zap "Easy2 New Order -> Deals" in Zapier **ausschalten** (nicht loeschen).
-2. Coolify-Env `EASY2_ORDERS_MODE=live`, **echter Deploy** (nur Restart uebernimmt keine Env-Aenderung).
+1. ⚠️ **UNGEKLAERT:** Zap "Easy2 New Order -> Deals" in Zapier ausschalten (nicht loeschen) —
+   keine Bestaetigung in Memory/Doku, dass das je passiert ist. Pierre muss das im Zapier-UI pruefen.
+2. ✅ erledigt — Coolify-Env `EASY2_ORDERS_MODE=live` ist aktiv, zuletzt per echtem Deploy bestaetigt (Commit `60c3f58`, 2026-12-01).
 3. Erste echte Order beobachten: Deal befuellt, `order_date` gesetzt, Payments entstanden (Automation 1), keine `[order-live]`-Warnung.
    Zap und Live nicht ueberlappen lassen: der Zap wuerde Zweitbestellungen weiter ueberschreiben.
 
