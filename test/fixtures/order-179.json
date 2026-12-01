@@ -1,0 +1,153 @@
+{
+  "id": 179,
+  "contactId": 6650,
+  "memberId": 0,
+  "token": "5c08a6d4-f496-469a-95b7-985d1208441f",
+  "invoiceNo": 108,
+  "created": 1796042525,
+  "createdTimeFormatted": "30/11/2026 13:42",
+  "customerName": "Annegret Loges",
+  "customerEmail": "a_loges@hotmail.com",
+  "billingAddress": {
+    "name": "",
+    "phone": "",
+    "companyName": "the basic needs",
+    "companyId": "",
+    "vatId": "",
+    "country": "DE",
+    "state": "NRW",
+    "city": "Düsseldorf",
+    "zipCode": "40233",
+    "address": "Ackerstr. 144",
+    "address2": ""
+  },
+  "shippingAddress": {
+    "name": "",
+    "phone": "",
+    "companyName": "the basic needs",
+    "companyId": "",
+    "vatId": "",
+    "country": "DE",
+    "state": "NRW",
+    "city": "Düsseldorf",
+    "zipCode": "40233",
+    "address": "Ackerstr. 144",
+    "address2": ""
+  },
+  "shippingRequired": false,
+  "weight": 0,
+  "weightUnit": "kg",
+  "subTotal": 490,
+  "total": 490,
+  "discountCode": null,
+  "discountType": null,
+  "transactionId": "",
+  "shippingAmount": 0,
+  "shippingName": "",
+  "paid": true,
+  "paymentMethod": "bank",
+  "status": "completed",
+  "discountAmount": 0,
+  "codFee": null,
+  "taxes": [],
+  "items": [
+    {
+      "id": 1138,
+      "name": "Hormon Yoga Ausbildung",
+      "url": "hormonyoga",
+      "productId": 37,
+      "sku": "",
+      "quantity": 1,
+      "weight": 0,
+      "width": 0,
+      "height": 0,
+      "length": 0,
+      "total": 490,
+      "type": "service",
+      "shippingRequired": false,
+      "images": [
+        "https://content.app-sources.com/s/114166065159890501/uploads/Images/1-4856228.png"
+      ],
+      "variation": [],
+      "additions": []
+    },
+    {
+      "id": 1139,
+      "name": "Hormon Nährstoffguide (PDF)",
+      "url": "maternityyoga-copy-copy",
+      "productId": 23,
+      "sku": "",
+      "quantity": 1,
+      "weight": 0,
+      "width": 0,
+      "height": 0,
+      "length": 0,
+      "total": 0,
+      "type": "service",
+      "shippingRequired": false,
+      "images": [
+        "https://content.app-sources.com/s/114166065159890501/uploads/Images/Bonus_2_Naehrstoff_Guide_Produktbild-5533905.png"
+      ],
+      "variation": [],
+      "additions": []
+    },
+    {
+      "id": 1140,
+      "name": "Dein Profil im Yogini Glow® Expertinnen-Verzeichnis",
+      "url": "maternityyoga-copy-copy-copy-copy",
+      "productId": 38,
+      "sku": "",
+      "quantity": 1,
+      "weight": 0,
+      "width": 0,
+      "height": 0,
+      "length": 0,
+      "total": 0,
+      "type": "service",
+      "shippingRequired": false,
+      "images": [
+        "https://content.app-sources.com/s/114166065159890501/uploads/Images/exec-a97af274-b3c0-4e95-aa36-6cd2addb66ea-5534358.png"
+      ],
+      "variation": [],
+      "additions": []
+    },
+    {
+      "id": 1141,
+      "name": " 1:1 Chat-Betreuung mit Catrin (3 Monate)",
+      "url": "maternityyoga-copy-copy-copy-copy-copy",
+      "productId": 39,
+      "sku": "",
+      "quantity": 1,
+      "weight": 0,
+      "width": 0,
+      "height": 0,
+      "length": 0,
+      "total": 0,
+      "type": "service",
+      "shippingRequired": false,
+      "images": [
+        "https://content.app-sources.com/s/114166065159890501/uploads/Images/Bonus_1_Persoenliche_WhatsApp_Betreuung_Produktbild-5533905.png"
+      ],
+      "variation": [],
+      "additions": []
+    }
+  ],
+  "tags": [
+    "Käuferin_Hormon-Yoga-Ausbildung-Downsell",
+    "Femine Balance Käuferin",
+    "Maternity Balance Käuferin"
+  ],
+  "additionalFields": [
+    {
+      "value": "JA",
+      "field": "Rücktritt 14 Tage"
+    },
+    {
+      "value": "JA",
+      "field": "AGB"
+    }
+  ],
+  "currency": "EUR",
+  "fulfillment": null,
+  "notes": []
+}

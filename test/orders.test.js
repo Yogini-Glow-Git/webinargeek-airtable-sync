@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   parseOrder, derivePaymentModel, planOrder, processOrderCreated, termKeyFromItemName, berlinDate, EXPECTED_TOTAL,
+  isHormonYogaDownsell, HORMON_YOGA_PAYMENT_MODEL,
 } from "../lib/orders.js";
 
 const fx = (n) => JSON.parse(readFileSync(new URL(`./fixtures/order-${n}.json`, import.meta.url)));
-const o125 = fx(125), o159 = fx(159), o160 = fx(160);
+const o125 = fx(125), o159 = fx(159), o160 = fx(160), o179 = fx(179);
 
 const PRODUCT_BASE =
   "Feminine Balance Ausbildung,Yogini Glow Marketing-Paket,Schlüsselakteure der Hormonsynthese,Hormon Nährstoffguide," +
@@ -179,6 +180,65 @@ test("Betrags-Guard: passende Order bei gleichem Deal -> update (richtige Order 
   assert.equal(plan.action, "update");
 });
 
+// ---- Hormon-Yoga-Downsell (490 EUR): eigener Zweig, nie ueber Closer-Stub ----
+test("parseOrder unterscheidet interne id (orderId) und Easy2-Bestellnummer (invoiceNo)", () => {
+  const p = parseOrder(o179);
+  assert.equal(p.orderId, 179);
+  assert.equal(p.invoiceNo, 108);
+});
+
+test("isHormonYogaDownsell erkennt das Item", () => {
+  assert.equal(isHormonYogaDownsell(parseOrder(o179)), true);
+  assert.equal(isHormonYogaDownsell(parseOrder(o160)), false);
+});
+
+test("Order 179 (Annegret Loges, kein Deal vorhanden): create_hormon_yoga statt no_deal", () => {
+  const plan = planOrder(parseOrder(o179), []);
+  assert.equal(plan.action, "create_hormon_yoga");
+  assert.equal(plan.writes.payment_model, HORMON_YOGA_PAYMENT_MODEL);
+  assert.equal(plan.writes.total_amount, 490);
+  assert.equal(plan.writes.full_name, "Annegret Loges");
+  assert.equal(plan.writes.deal_stage, "bestätigt");
+  assert.match(plan.writes.notes, /Easy2-Bestellung #108/);
+  assert.deepEqual(plan.warnings, []);
+});
+
+test("Order 179: auch mit einem bestehenden, unverwandten Deal (anderes Produkt) -> create_hormon_yoga, keine Vermischung", () => {
+  const unrelated = deal({ deal_id: 12, payment_model: "einmalzahlung_2690" }, "recUNREL");
+  const plan = planOrder(parseOrder(o179), [unrelated]);
+  assert.equal(plan.action, "create_hormon_yoga");
+});
+
+test("Order 179: falscher Betrag (Preis-Guard) -> skip, kein Auto-Anlegen", () => {
+  const o = structuredClone(o179); o.total = 390; o.subTotal = 390;
+  const plan = planOrder(parseOrder(o), []);
+  assert.equal(plan.action, "skip");
+  assert.match(plan.warnings[0], /390 EUR statt 490 EUR/);
+});
+
+test("Order 179: Redelivery (Deal mit gleichem order_date+total existiert schon) -> already_applied, nicht nochmal anlegen", () => {
+  const already = deal({ deal_id: 80, order_date: "2026-11-30", total_amount: 490, payment_model: "einmalzahlung_490" }, "recDEAL80");
+  const plan = planOrder(parseOrder(o179), [already]);
+  assert.equal(plan.action, "already_applied");
+  assert.equal(plan.dealRecordId, "recDEAL80");
+});
+
+function mkHormonYogaDeps() {
+  const calls = { creates: [], alerts: [] };
+  return {
+    calls,
+    deps: {
+      findDealsByEmail: async () => [],
+      updateDeal: async () => { throw new Error("sollte hier nicht aufgerufen werden"); },
+      createHormonYogaDeal: async (writes, email) => {
+        calls.creates.push([writes, email]);
+        return { leadRecordId: "recLEAD1", callRecordId: "recCALL1", dealRecordId: "recDEAL1", dealId: 99 };
+      },
+      alert: async (m, d) => calls.alerts.push([m, d]),
+    },
+  };
+}
+
 // ---- processOrderCreated: Shadow schreibt nichts, live schreibt ----
 function mkDeps(deals) {
   const calls = { updates: [], alerts: [], fetched: [] };
@@ -193,6 +253,26 @@ function mkDeps(deals) {
   };
 }
 const quiet = { log() {}, warn() {}, error() {} };
+
+test("shadow: Hormon-Yoga-Downsell wird NICHT angelegt, nur geloggt", async () => {
+  const { deps, calls } = mkHormonYogaDeps();
+  const r = await processOrderCreated({ order: o179 }, { mode: "shadow", deps, log: quiet });
+  assert.equal(calls.creates.length, 0);
+  assert.equal(calls.alerts.length, 0);
+  assert.equal(r.action, "create_hormon_yoga");
+});
+
+test("live: Hormon-Yoga-Downsell wird ueber createHormonYogaDeal angelegt + Info-Alert", async () => {
+  const { deps, calls } = mkHormonYogaDeps();
+  const r = await processOrderCreated({ order: o179 }, { mode: "live", deps, log: quiet });
+  assert.equal(calls.creates.length, 1);
+  assert.equal(calls.creates[0][1], "a_loges@hotmail.com");
+  assert.equal(calls.creates[0][0].payment_model, HORMON_YOGA_PAYMENT_MODEL);
+  assert.equal(r.dealRecordId, "recDEAL1");
+  assert.equal(r.dealId, 99);
+  assert.equal(calls.alerts.length, 1);
+  assert.match(calls.alerts[0][0], /automatisch angelegt/);
+});
 
 test("shadow: schreibt nie, auch nicht im blocked-Fall", async () => {
   for (const [order, deals] of [[o160, [deal65_vor160(null)]], [o159, [deal28_vor159()]]]) {
