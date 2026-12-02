@@ -90,7 +90,7 @@ hier — siehe dort `server/eventDate.js`.
 **Mehrtaegiger Funnel `glowgrow`:** Eine Anmeldung gilt fuer ALLE noch kommenden Termine des Webinars
 (`allBroadcasts` in `FUNNELS`). Pro Termin ein POST auf `/broadcasts/{id}/subscriptions`; "bereits
 angemeldet" (WebinarGeeks Serien-Einstellung meldet Neue automatisch fuer spaetere Ausstrahlungen an)
-count als Erfolg. Antwort enthaelt zusaetzlich `broadcasts[]` (je Termin `broadcastId`, `broadcastDate`,
+zaehlt als Erfolg. **Nur die erste Registrierung loest die Bestaetigungsmail aus** (eine Mail mit allen Links); die uebrigen Termine werden nur nachgeschlagen bzw. ohne Mail nachgeholt (`skip_confirmation_mail`). Antwort enthaelt zusaetzlich `broadcasts[]` (je Termin `broadcastId`, `broadcastDate`,
 `watchLink`); `watchLink`/`broadcastDate` auf oberster Ebene = erster Termin (abwaertskompatibel).
 Scheitert nur ein Termin, steht er in `failed`; nur wenn alle scheitern -> HTTP 500. Ein Lead je Termin
 in Airtable (lead_id enthaelt das Datum). `GET /next-broadcast?funnel=glowgrow` liefert alle Termine in `broadcasts[]`.
