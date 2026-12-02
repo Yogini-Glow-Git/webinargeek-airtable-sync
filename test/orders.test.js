@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   parseOrder, derivePaymentModel, planOrder, processOrderCreated, termKeyFromItemName, berlinDate, EXPECTED_TOTAL,
-  isHormonYogaDownsell, HORMON_YOGA_PAYMENT_MODEL,
+  isHormonYogaDownsell, HORMON_YOGA_PAYMENT_MODEL, HORMON_YOGA_PRICE_MODELS,
 } from "../lib/orders.js";
 
 const fx = (n) => JSON.parse(readFileSync(new URL(`./fixtures/order-${n}.json`, import.meta.url)));
@@ -192,10 +192,10 @@ test("isHormonYogaDownsell erkennt das Item", () => {
   assert.equal(isHormonYogaDownsell(parseOrder(o160)), false);
 });
 
-test("Order 179 (Annegret Loges, kein Deal vorhanden): create_hormon_yoga statt no_deal", () => {
+test("Order 179 (Annegret Loges, 490 EUR, kein Deal vorhanden): create_hormon_yoga mit dem ALTEN Modell", () => {
   const plan = planOrder(parseOrder(o179), []);
   assert.equal(plan.action, "create_hormon_yoga");
-  assert.equal(plan.writes.payment_model, HORMON_YOGA_PAYMENT_MODEL);
+  assert.equal(plan.writes.payment_model, "einmalzahlung_490");
   assert.equal(plan.writes.total_amount, 490);
   assert.equal(plan.writes.full_name, "Annegret Loges");
   assert.equal(plan.writes.deal_stage, "bestätigt");
@@ -209,11 +209,26 @@ test("Order 179: auch mit einem bestehenden, unverwandten Deal (anderes Produkt)
   assert.equal(plan.action, "create_hormon_yoga");
 });
 
-test("Order 179: falscher Betrag (Preis-Guard) -> skip, kein Auto-Anlegen", () => {
+test("Preiserhoehung ab 2026-12-02: gleiche Bestellung mit 790 EUR -> create_hormon_yoga mit dem NEUEN Modell", () => {
+  const o = structuredClone(o179); o.total = 790; o.subTotal = 790;
+  const plan = planOrder(parseOrder(o), []);
+  assert.equal(plan.action, "create_hormon_yoga");
+  assert.equal(plan.writes.payment_model, "einmalzahlung_790");
+  assert.equal(plan.writes.payment_model, HORMON_YOGA_PAYMENT_MODEL);
+  assert.equal(plan.writes.total_amount, 790);
+});
+
+test("HORMON_YOGA_PRICE_MODELS kennt genau die beiden gueltigen Preise", () => {
+  assert.deepEqual(HORMON_YOGA_PRICE_MODELS, { 790: "einmalzahlung_790", 490: "einmalzahlung_490" });
+  assert.equal(EXPECTED_TOTAL["einmalzahlung_790"], 790);
+  assert.equal(EXPECTED_TOTAL["einmalzahlung_490"], 490);
+});
+
+test("Order 179: falscher Betrag (Preis-Guard, weder 490 noch 790) -> skip, kein Auto-Anlegen", () => {
   const o = structuredClone(o179); o.total = 390; o.subTotal = 390;
   const plan = planOrder(parseOrder(o), []);
   assert.equal(plan.action, "skip");
-  assert.match(plan.warnings[0], /390 EUR statt 490 EUR/);
+  assert.match(plan.warnings[0], /390 EUR passt zu keinem bekannten Preis/);
 });
 
 test("Order 179: Redelivery (Deal mit gleichem order_date+total existiert schon) -> already_applied, nicht nochmal anlegen", () => {
@@ -267,7 +282,7 @@ test("live: Hormon-Yoga-Downsell wird ueber createHormonYogaDeal angelegt + Info
   const r = await processOrderCreated({ order: o179 }, { mode: "live", deps, log: quiet });
   assert.equal(calls.creates.length, 1);
   assert.equal(calls.creates[0][1], "a_loges@hotmail.com");
-  assert.equal(calls.creates[0][0].payment_model, HORMON_YOGA_PAYMENT_MODEL);
+  assert.equal(calls.creates[0][0].payment_model, "einmalzahlung_490"); // o179 ist eine echte 490-EUR-Bestellung
   assert.equal(r.dealRecordId, "recDEAL1");
   assert.equal(r.dealId, 99);
   assert.equal(calls.alerts.length, 1);
