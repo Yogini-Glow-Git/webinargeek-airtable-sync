@@ -2,7 +2,7 @@ import express from "express";
 import crypto from "node:crypto";
 import { processRegistration } from "./lib/registration.js";
 import { processFormSubmitted } from "./lib/leadMagnet.js";
-import { registerForNextBroadcast, resolveFunnel, findNextBroadcast } from "./lib/webinarRegistration.js";
+import { registerForNextBroadcast, resolveFunnel, findUpcomingBroadcasts } from "./lib/webinarRegistration.js";
 import { alertFailure } from "./lib/alert.js";
 import { processOrderCreated } from "./lib/orders.js";
 import { orderDeps } from "./lib/orderDeps.js";
@@ -21,6 +21,9 @@ const {
   // shift.yogini-glow.de aufgerufen, oeffentlich erreichbar). Ohne dieses
   // Secret laeuft der Endpoint, aber OHNE Absender-Pruefung - siehe Warnung unten.
   REGISTER_LEAD_SECRET,
+  // Optional: weitere akzeptierte Secrets (komma-getrennt), z.B. eigenes je Landing Page
+  // (glow-grow) - ohne Zugriff auf das bestehende Secret, Bestandsseiten bleiben unberuehrt.
+  REGISTER_LEAD_SECRET_EXTRA,
   // Komma-getrennte Liste erlaubter Event-Namen fuer "New registration".
   // WebinarGeeks Doku nennt als Beispiel-Payload "webinar_subscribed" - bis der erste
   // echte Webhook durch ist, decken wir gaengige Varianten ab und LOGGEN jedes
@@ -55,12 +58,17 @@ if (!WEBINARGEEK_API_TOKEN) {
       "nur geloggt."
   );
 }
-if (!REGISTER_LEAD_SECRET) {
+if (!REGISTER_LEAD_SECRET && !REGISTER_LEAD_SECRET_EXTRA) {
   console.warn(
     "WARNUNG: REGISTER_LEAD_SECRET ist nicht gesetzt - /register-lead nimmt Requests " +
       "von JEDEM Absender an. Nur fuer lokales Testen akzeptabel, niemals so live schalten."
   );
 }
+const REGISTER_LEAD_SECRETS = [REGISTER_LEAD_SECRET, ...(REGISTER_LEAD_SECRET_EXTRA || "").split(",")]
+  .map((s) => (s || "").trim())
+  .filter(Boolean);
+const registerSecretOk = (provided) => REGISTER_LEAD_SECRETS.some((s) => safeEqual(provided, s));
+
 const EASY2_WEBINAR_SIGNUP_LISTS = new Set(
   EASY2_WEBINAR_SIGNUP_LIST_ID.split(",").map((s) => Number(s.trim())).filter(Boolean)
 );
@@ -280,9 +288,9 @@ app.post("/webhooks/easy2", async (req, res) => {
    unbekannter Wert fuehrt bewusst zu HTTP 400 statt zu einer stillen
    Registrierung im falschen Funnel. */
 app.post("/register-lead", async (req, res) => {
-  if (REGISTER_LEAD_SECRET) {
+  if (REGISTER_LEAD_SECRETS.length) {
     const provided = req.get("X-Internal-Secret") || "";
-    if (!safeEqual(provided, REGISTER_LEAD_SECRET)) {
+    if (!registerSecretOk(provided)) {
       console.warn("[register-lead] ungueltiges/fehlendes Secret - abgelehnt.");
       return res.status(401).json({ error: "invalid secret" });
     }
@@ -356,9 +364,9 @@ app.get("/next-broadcast", async (req, res) => {
   // Landing-Page-Server) es ohnehin schon mitschickt. Ist keins konfiguriert,
   // bleibt der Endpoint offen - der Termin ist ohnehin oeffentliche Information,
   // das Secret schuetzt hier vor allem gegen fremden API-Verbrauch.
-  if (REGISTER_LEAD_SECRET) {
+  if (REGISTER_LEAD_SECRETS.length) {
     const provided = req.get("X-Internal-Secret") || "";
-    if (!safeEqual(provided, REGISTER_LEAD_SECRET)) {
+    if (!registerSecretOk(provided)) {
       console.warn("[next-broadcast] ungueltiges/fehlendes Secret - abgelehnt.");
       return res.status(401).json({ error: "invalid secret" });
     }
@@ -381,12 +389,17 @@ app.get("/next-broadcast", async (req, res) => {
   }
 
   try {
-    const broadcast = await findNextBroadcast(funnelConfig.webinarId);
+    const upcoming = await findUpcomingBroadcasts(funnelConfig.webinarId);
+    const broadcast = upcoming[0];
     const payload = {
       funnel: funnelConfig.key,
       webinarId: funnelConfig.webinarId,
       broadcastId: broadcast.id,
       broadcastDate: broadcast.date,
+      // Mehrtaegige Funnel (z.B. glowgrow): alle noch kommenden Termine.
+      ...(funnelConfig.allBroadcasts
+        ? { broadcasts: upcoming.map((b) => ({ broadcastId: b.id, broadcastDate: b.date })) }
+        : {}),
     };
     nextBroadcastCache.set(funnelConfig.key, { payload, fetchedAt: Date.now() });
     return res.status(200).json(payload);

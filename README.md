@@ -61,6 +61,7 @@ für ihre Kalender-Buttons braucht.
 |---|---|---|---|---|
 | `shift` (Default) | Yoga Shift 2026 | `517362` | `shift.yogini-glow.de` | `Web_{Datum}_angemeldet` |
 | `path` | The Yogini Path | `583070` | `live-event.yogini-glow.de` | `Path_{Datum}_angemeldet` |
+| `glowgrow` | Grow&Glow Workshop-Wochenende (2 Episoden, Sa 12.12. + So 13.12.2026) | `637003` | `glow-grow.yogini-glow.de` | `GlowGrow_{Datum}_angemeldet` (je Termin) |
 
 Fehlt das Feld `funnel`, gilt `shift` — die Shift-Landingpage funktioniert also
 unverändert weiter. Ein **unbekannter** Wert führt bewusst zu HTTP 400, damit ein
@@ -85,6 +86,15 @@ Hintergrund: Ein hartkodierter Termin im HTML ist in diesem Projekt dreimal stil
 (zuletzt bewarb `live-event.yogini-glow.de` einen Termin, der einen Monat vorbei war, während der
 Countdown dauerhaft `00T:00Std` zeigte). `The-Yogini-Path` holt seine Datums-Angaben jetzt von
 hier — siehe dort `server/eventDate.js`.
+
+**Mehrtaegiger Funnel `glowgrow`:** Eine Anmeldung gilt fuer ALLE noch kommenden Termine des Webinars
+(`allBroadcasts` in `FUNNELS`). Pro Termin ein POST auf `/broadcasts/{id}/subscriptions`; "bereits
+angemeldet" (WebinarGeeks Serien-Einstellung meldet Neue automatisch fuer spaetere Ausstrahlungen an)
+count als Erfolg. Antwort enthaelt zusaetzlich `broadcasts[]` (je Termin `broadcastId`, `broadcastDate`,
+`watchLink`); `watchLink`/`broadcastDate` auf oberster Ebene = erster Termin (abwaertskompatibel).
+Scheitert nur ein Termin, steht er in `failed`; nur wenn alle scheitern -> HTTP 500. Ein Lead je Termin
+in Airtable (lead_id enthaelt das Datum). `GET /next-broadcast?funnel=glowgrow` liefert alle Termine in `broadcasts[]`.
+`REGISTER_LEAD_SECRET_EXTRA` (komma-getrennt) erlaubt zusaetzliche Secrets neben `REGISTER_LEAD_SECRET`.
 
 **Warum getrennte Tag-Prefixes:** Der Easy2-Tag ist der Anker für Nurture-Mails
 und den Call-Buchungsflow. Bei gemeinsamer Konvention wären B2C- und
