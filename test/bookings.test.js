@@ -58,3 +58,33 @@ test("live: neuer Call bekommt termin_status gebucht, Storno setzt abgesagt, unb
   assert.equal((await processBookingCancel({ call_id: body().fields.call_id }, { mode: "shadow", deps, log: quiet })).shadow, true);
   await assert.rejects(processBookingCancel({ call_id: "429" }, { mode: "live", deps, log: quiet }), (e) => e.status === 400);
 });
+
+test("Erstgespräch: ohne vorhandenen Lead wird ein easy2_direct-Lead angelegt und am Call verknüpft", async () => {
+  const leads = []; const calls = [];
+  const deps = {
+    findCall: async () => null,
+    createCall: async (f) => { calls.push(f); return { id: "recCall1" }; },
+    updateCall: async () => ({}),
+    findLeadByEmail: async (e) => leads.find((l) => l.fields.email === e) || null,
+    createLead: async (f) => { const l = { id: `recLead${leads.length + 1}`, fields: f }; leads.push(l); return l; },
+  };
+  const mk = (typ) => { const b = body(); b.fields.termin_typ = typ; b.fields.call_id = "book_123e4567-e89b-12d3-a456-426614174001"; b.lead = { name: "Anna Maria Test", phone: "+491701234567", tracking: { utm_source: "www", utm_medium: "organisch" } }; return b; };
+  const r = await processBookingCall(mk("Erstgespräch"), { mode: "live", deps, log: quiet });
+  assert.equal(r.leadCreated, true);
+  assert.equal(leads.length, 1);
+  assert.equal(leads[0].fields.lead_id, "easy2_anna@test.de");
+  assert.equal(leads[0].fields.funnel_type, "easy2_direct");
+  assert.equal(leads[0].fields.first_name, "Anna");
+  assert.equal(leads[0].fields.last_name, "Maria Test");
+  assert.equal(leads[0].fields.utm_source, "www");
+  assert.ok(leads[0].fields.registered_at);
+  assert.deepEqual(calls[0].lead, ["recLead1"]);
+  // zweite Buchung derselben Person: kein weiterer Lead, Call ohne direkte Verknuepfung (Automation uebernimmt)
+  const r2 = await processBookingCall({ ...mk("Erstgespräch"), fields: { ...mk("Erstgespräch").fields, call_id: "book_123e4567-e89b-12d3-a456-426614174002" } }, { mode: "live", deps, log: quiet });
+  assert.equal(r2.leadCreated, undefined);
+  assert.equal(leads.length, 1);
+  assert.equal(calls[1].lead, undefined);
+  // Warteliste/Orientierung: nie ein Lead
+  await processBookingCall({ ...mk("Warteliste"), fields: { ...mk("Warteliste").fields, booking_email: "neu@test.de", call_id: "book_123e4567-e89b-12d3-a456-426614174003" } }, { mode: "live", deps, log: quiet });
+  assert.equal(leads.length, 1);
+});

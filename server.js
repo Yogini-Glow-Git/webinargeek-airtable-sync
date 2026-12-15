@@ -6,7 +6,7 @@ import { registerForNextBroadcast, resolveFunnel, findUpcomingBroadcasts } from 
 import { alertFailure } from "./lib/alert.js";
 import { processOrderCreated } from "./lib/orders.js";
 import { orderDeps } from "./lib/orderDeps.js";
-import { processBookingCall, processBookingCancel, CALL_TABLE as BOOKING_CALL_TABLE } from "./lib/bookings.js";
+import { processBookingCall, processBookingCancel, CALL_TABLE as BOOKING_CALL_TABLE, LEAD_TABLE as BOOKING_LEAD_TABLE } from "./lib/bookings.js";
 import { findOneByField, createRecord, updateRecord } from "./lib/airtable.js";
 import { processQuizLead, confirmQuizLead, unsubscribeQuizLead, LEADS_TABLE as QUIZ_LEADS_TABLE } from "./lib/quizLead.js";
 import { linkDuplicateLeadsByEmail } from "./lib/duplicates.js";
@@ -434,6 +434,8 @@ app.get("/next-broadcast", async (req, res) => {
 const bookingDeps = () => ({
   findCall: (id) => findOneByField(BOOKING_CALL_TABLE, "call_id", id),
   createCall: (fields) => createRecord(BOOKING_CALL_TABLE, fields),
+  findLeadByEmail: (email) => findOneByField(BOOKING_LEAD_TABLE, "email", email),
+  createLead: (fields) => createRecord(BOOKING_LEAD_TABLE, fields),
   updateCall: (id, fields) => updateRecord(BOOKING_CALL_TABLE, id, fields),
 });
 const bookingRoute = (handler, failTitle) => async (req, res) => {
