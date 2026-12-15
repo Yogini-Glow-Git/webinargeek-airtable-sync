@@ -6,7 +6,7 @@ import { registerForNextBroadcast, resolveFunnel, findUpcomingBroadcasts } from 
 import { alertFailure } from "./lib/alert.js";
 import { processOrderCreated } from "./lib/orders.js";
 import { orderDeps } from "./lib/orderDeps.js";
-import { processBookingCall, CALL_TABLE as BOOKING_CALL_TABLE } from "./lib/bookings.js";
+import { processBookingCall, processBookingCancel, CALL_TABLE as BOOKING_CALL_TABLE } from "./lib/bookings.js";
 import { findOneByField, createRecord, updateRecord } from "./lib/airtable.js";
 
 const {
@@ -425,28 +425,27 @@ app.get("/next-broadcast", async (req, res) => {
    Das Terminmodul hat keinen eigenen Airtable-Zugang: es meldet jede Buchung
    hierher, der Service bleibt einziger Schreiber. Ohne BOOKING_SECRET ist der
    Endpoint zu (503). Modus per BOOKING_CALLS_MODE: off | shadow | live. */
-app.post("/bookings/call", async (req, res) => {
+const bookingDeps = () => ({
+  findCall: (id) => findOneByField(BOOKING_CALL_TABLE, "call_id", id),
+  createCall: (fields) => createRecord(BOOKING_CALL_TABLE, fields),
+  updateCall: (id, fields) => updateRecord(BOOKING_CALL_TABLE, id, fields),
+});
+const bookingRoute = (handler, failTitle) => async (req, res) => {
   if (!BOOKING_SECRET) return res.status(503).json({ error: "bookings not configured" });
   if (!safeEqual(req.get("X-Internal-Secret") || "", BOOKING_SECRET)) {
     console.warn("[bookings] ungueltiges/fehlendes Secret - abgelehnt.");
     return res.status(401).json({ error: "invalid secret" });
   }
   try {
-    const result = await processBookingCall(req.body || {}, {
-      mode: BOOKING_CALLS_MODE,
-      deps: {
-        findCall: (id) => findOneByField(BOOKING_CALL_TABLE, "call_id", id),
-        createCall: (fields) => createRecord(BOOKING_CALL_TABLE, fields),
-        updateCall: (id, fields) => updateRecord(BOOKING_CALL_TABLE, id, fields),
-      },
-    });
-    return res.status(200).json(result);
+    return res.status(200).json(await handler(req.body || {}, { mode: BOOKING_CALLS_MODE, deps: bookingDeps() }));
   } catch (err) {
     if (err?.status === 400) return res.status(400).json({ error: err.message });
-    await alertFailure("Terminbuchung -> Calls fehlgeschlagen", { error: err?.message });
+    await alertFailure(failTitle, { error: err?.message });
     return res.status(500).json({ error: "processing failed" });
   }
-});
+};
+app.post("/bookings/call", bookingRoute(processBookingCall, "Terminbuchung -> Calls fehlgeschlagen"));
+app.post("/bookings/cancel", bookingRoute(processBookingCancel, "Terminstorno -> Calls fehlgeschlagen"));
 
 app.listen(PORT, () => {
   console.log(`WebinarGeek-Airtable-Sync laeuft auf Port ${PORT}`);
