@@ -8,7 +8,7 @@ import { processOrderCreated } from "./lib/orders.js";
 import { orderDeps } from "./lib/orderDeps.js";
 import { processBookingCall, processBookingCancel, CALL_TABLE as BOOKING_CALL_TABLE } from "./lib/bookings.js";
 import { findOneByField, createRecord, updateRecord } from "./lib/airtable.js";
-import { processQuizLead, confirmQuizLead, LEADS_TABLE as QUIZ_LEADS_TABLE } from "./lib/quizLead.js";
+import { processQuizLead, confirmQuizLead, unsubscribeQuizLead, LEADS_TABLE as QUIZ_LEADS_TABLE } from "./lib/quizLead.js";
 import { linkDuplicateLeadsByEmail } from "./lib/duplicates.js";
 
 const {
@@ -480,6 +480,7 @@ const quizRoute = (handler, failTitle, notFoundStatus) => async (req, res) => {
 };
 app.post("/register-quiz-lead", quizRoute(processQuizLead, "Quiz-Lead -> Leads fehlgeschlagen", 400));
 app.post("/confirm-quiz-lead", quizRoute(confirmQuizLead, "Quiz-Bestaetigung fehlgeschlagen", 404));
+app.post("/unsubscribe-quiz-lead", quizRoute(unsubscribeQuizLead, "Quiz-Abmeldung fehlgeschlagen", 404));
 
 app.listen(PORT, () => {
   console.log(`WebinarGeek-Airtable-Sync laeuft auf Port ${PORT}`);

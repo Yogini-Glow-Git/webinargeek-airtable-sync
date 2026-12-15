@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { planQuizLead, processQuizLead, confirmQuizLead, QUIZ_MAGNET_RECORD_ID } from "../lib/quizLead.js";
+import { planQuizLead, processQuizLead, confirmQuizLead, unsubscribeQuizLead, QUIZ_MAGNET_RECORD_ID } from "../lib/quizLead.js";
 
 const body = () => ({
   firstname: " Anna ", email: " Anna@Test.de ", consent: true, consent_version: "2026-12-15",
@@ -107,4 +107,20 @@ test("DOI bestaetigen: setzt Status, ist idempotent, kennt unbekannte und abgeme
   assert.equal((await confirmQuizLead({ token: TOKEN }, { mode: "live", deps: deps(null) })).ok, false);
   assert.equal((await confirmQuizLead({ token: TOKEN }, { mode: "live", deps: deps(lead("abgemeldet")) })).ok, false);
   await assert.rejects(() => confirmQuizLead({ token: "x" }, { mode: "live", deps: deps(null) }), (e) => e.status === 400);
+});
+
+test("Abmelden: setzt abgemeldet, idempotent, unbekannter Token und Fehler", async () => {
+  const TOKEN = "b".repeat(48);
+  const upd = [];
+  const deps = (lead) => ({ findByToken: async () => lead, updateLead: async (id, f) => { upd.push(f); } });
+  const mk = (s) => ({ id: "recX", fields: { doi_status: s } });
+  const r1 = await unsubscribeQuizLead({ token: TOKEN }, { mode: "live", deps: deps(mk("bestaetigt")) });
+  assert.deepEqual(r1, { ok: true, alreadyUnsubscribed: false });
+  assert.deepEqual(upd, [{ doi_status: "abgemeldet" }]);
+  const r2 = await unsubscribeQuizLead({ token: TOKEN }, { mode: "live", deps: deps(mk("abgemeldet")) });
+  assert.equal(r2.alreadyUnsubscribed, true);
+  assert.equal(upd.length, 1);
+  assert.equal((await unsubscribeQuizLead({ token: TOKEN }, { mode: "live", deps: deps(null) })).ok, false);
+  assert.equal((await unsubscribeQuizLead({ token: TOKEN }, { mode: "shadow", deps: deps(mk("offen")) })).ignored, true);
+  await assert.rejects(() => unsubscribeQuizLead({ token: "x" }, { mode: "live", deps: deps(null) }), (e) => e.status === 400);
 });
