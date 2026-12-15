@@ -6,6 +6,8 @@ import { registerForNextBroadcast, resolveFunnel, findUpcomingBroadcasts } from 
 import { alertFailure } from "./lib/alert.js";
 import { processOrderCreated } from "./lib/orders.js";
 import { orderDeps } from "./lib/orderDeps.js";
+import { processBookingCall, CALL_TABLE as BOOKING_CALL_TABLE } from "./lib/bookings.js";
+import { findOneByField, createRecord, updateRecord } from "./lib/airtable.js";
 
 const {
   PORT = 3000,
@@ -32,6 +34,8 @@ const {
   // Easy2 order_created -> Deals (ersetzt den Zap "Easy2 New Order -> Deals"):
   // "off" | "shadow" (Default: liest nur, loggt [order-shadow], schreibt NICHTS) | "live".
   EASY2_ORDERS_MODE = "shadow",
+  BOOKING_SECRET,
+  BOOKING_CALLS_MODE = "shadow",
   WG_REGISTRATION_EVENTS = "webinar_subscribed,participant.registered,subscription_created,registration_created",
 } = process.env;
 
@@ -412,6 +416,35 @@ app.get("/next-broadcast", async (req, res) => {
     }
     console.warn(`[next-broadcast] Abruf fuer ${funnelConfig.key} fehlgeschlagen:`, err?.message);
     return res.status(502).json({ error: err?.message || "lookup failed" });
+  }
+});
+
+/* ============================================================
+   BOOKINGS  (Eigenbau-Terminbuchung termin.yogini-glow.de -> Calls)
+   ============================================================
+   Das Terminmodul hat keinen eigenen Airtable-Zugang: es meldet jede Buchung
+   hierher, der Service bleibt einziger Schreiber. Ohne BOOKING_SECRET ist der
+   Endpoint zu (503). Modus per BOOKING_CALLS_MODE: off | shadow | live. */
+app.post("/bookings/call", async (req, res) => {
+  if (!BOOKING_SECRET) return res.status(503).json({ error: "bookings not configured" });
+  if (!safeEqual(req.get("X-Internal-Secret") || "", BOOKING_SECRET)) {
+    console.warn("[bookings] ungueltiges/fehlendes Secret - abgelehnt.");
+    return res.status(401).json({ error: "invalid secret" });
+  }
+  try {
+    const result = await processBookingCall(req.body || {}, {
+      mode: BOOKING_CALLS_MODE,
+      deps: {
+        findCall: (id) => findOneByField(BOOKING_CALL_TABLE, "call_id", id),
+        createCall: (fields) => createRecord(BOOKING_CALL_TABLE, fields),
+        updateCall: (id, fields) => updateRecord(BOOKING_CALL_TABLE, id, fields),
+      },
+    });
+    return res.status(200).json(result);
+  } catch (err) {
+    if (err?.status === 400) return res.status(400).json({ error: err.message });
+    await alertFailure("Terminbuchung -> Calls fehlgeschlagen", { error: err?.message });
+    return res.status(500).json({ error: "processing failed" });
   }
 });
 
