@@ -8,6 +8,8 @@ import { processOrderCreated } from "./lib/orders.js";
 import { orderDeps } from "./lib/orderDeps.js";
 import { processBookingCall, processBookingCancel, CALL_TABLE as BOOKING_CALL_TABLE } from "./lib/bookings.js";
 import { findOneByField, createRecord, updateRecord } from "./lib/airtable.js";
+import { processQuizLead, LEADS_TABLE as QUIZ_LEADS_TABLE } from "./lib/quizLead.js";
+import { linkDuplicateLeadsByEmail } from "./lib/duplicates.js";
 
 const {
   PORT = 3000,
@@ -36,6 +38,10 @@ const {
   EASY2_ORDERS_MODE = "shadow",
   BOOKING_SECRET,
   BOOKING_CALLS_MODE = "shadow",
+  // Yoga-Business-Quiz (dein-test.yogini-glow.de) -> Leads. Ohne QUIZ_SECRET ist der Endpoint zu (503).
+  // QUIZ_LEADS_MODE: "off" | "shadow" (schreibt NICHTS) | "live" (Default).
+  QUIZ_SECRET,
+  QUIZ_LEADS_MODE = "live",
   WG_REGISTRATION_EVENTS = "webinar_subscribed,participant.registered,subscription_created,registration_created",
 } = process.env;
 
@@ -446,6 +452,30 @@ const bookingRoute = (handler, failTitle) => async (req, res) => {
 };
 app.post("/bookings/call", bookingRoute(processBookingCall, "Terminbuchung -> Calls fehlgeschlagen"));
 app.post("/bookings/cancel", bookingRoute(processBookingCancel, "Terminstorno -> Calls fehlgeschlagen"));
+
+/* ============================================================
+   QUIZ  (Yoga-Business-Quiz dein-test.yogini-glow.de -> Leads)
+   ============================================================ */
+const quizDeps = () => ({
+  findLead: (id) => findOneByField(QUIZ_LEADS_TABLE, "lead_id", id),
+  createLead: (fields) => createRecord(QUIZ_LEADS_TABLE, fields),
+  updateLead: (id, fields) => updateRecord(QUIZ_LEADS_TABLE, id, fields),
+  linkDuplicates: (recordId, email) => linkDuplicateLeadsByEmail(recordId, email),
+});
+app.post("/register-quiz-lead", async (req, res) => {
+  if (!QUIZ_SECRET) return res.status(503).json({ error: "quiz not configured" });
+  if (!safeEqual(req.get("X-Internal-Secret") || "", QUIZ_SECRET)) {
+    console.warn("[quiz] ungueltiges/fehlendes Secret - abgelehnt.");
+    return res.status(401).json({ error: "invalid secret" });
+  }
+  try {
+    return res.status(200).json(await processQuizLead(req.body || {}, { mode: QUIZ_LEADS_MODE, deps: quizDeps() }));
+  } catch (err) {
+    if (err?.status === 400) return res.status(400).json({ error: err.message });
+    await alertFailure("Quiz-Lead -> Leads fehlgeschlagen", { error: err?.message });
+    return res.status(500).json({ error: "processing failed" });
+  }
+});
 
 app.listen(PORT, () => {
   console.log(`WebinarGeek-Airtable-Sync laeuft auf Port ${PORT}`);

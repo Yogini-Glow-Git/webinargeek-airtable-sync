@@ -188,3 +188,8 @@ unterstützt mehrere parallele Webhook-Ziele.
 - **Attribution-Verknüpfung von Calls/Deals:** bleibt unverändert Aufgabe des
   separaten Attribution-Scripts in Airtable — dieser Service legt nur
   Lead/Webinar/Campaign an, fasst `lead`-Links an Calls nicht an.
+
+## POST /register-quiz-lead (Yoga-Business-Quiz)
+
+Header `X-Internal-Secret` = `QUIZ_SECRET` (ohne Secret 503). Body siehe `yoga-business-quiz/README.md`.
+Schreibt in `Leads`: `lead_id = quiz_{email}`, `funnel_type = quiz`, `lead_magnet = yoga_business_report_2027` (verlinkt auf `Lead-Magnete`), `quiz_typ_haupt`, `quiz_typ_neben`, `quiz_punkte`, `quiz_profil`, `quiz_antworten`, `consent_version`, UTMs. Zweites Quiz mit derselben E-Mail aktualisiert den Lead (kein Duplikat, `registered_at` bleibt). Modus `QUIZ_LEADS_MODE`: off | shadow | live (Default).
