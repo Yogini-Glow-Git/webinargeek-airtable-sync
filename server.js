@@ -8,7 +8,7 @@ import { processOrderCreated } from "./lib/orders.js";
 import { orderDeps } from "./lib/orderDeps.js";
 import { processBookingCall, processBookingCancel, CALL_TABLE as BOOKING_CALL_TABLE } from "./lib/bookings.js";
 import { findOneByField, createRecord, updateRecord } from "./lib/airtable.js";
-import { processQuizLead, LEADS_TABLE as QUIZ_LEADS_TABLE } from "./lib/quizLead.js";
+import { processQuizLead, confirmQuizLead, LEADS_TABLE as QUIZ_LEADS_TABLE } from "./lib/quizLead.js";
 import { linkDuplicateLeadsByEmail } from "./lib/duplicates.js";
 
 const {
@@ -461,21 +461,25 @@ const quizDeps = () => ({
   createLead: (fields) => createRecord(QUIZ_LEADS_TABLE, fields),
   updateLead: (id, fields) => updateRecord(QUIZ_LEADS_TABLE, id, fields),
   linkDuplicates: (recordId, email) => linkDuplicateLeadsByEmail(recordId, email),
+  findByToken: (token) => findOneByField(QUIZ_LEADS_TABLE, "doi_token", token),
 });
-app.post("/register-quiz-lead", async (req, res) => {
+const quizRoute = (handler, failTitle, notFoundStatus) => async (req, res) => {
   if (!QUIZ_SECRET) return res.status(503).json({ error: "quiz not configured" });
   if (!safeEqual(req.get("X-Internal-Secret") || "", QUIZ_SECRET)) {
     console.warn("[quiz] ungueltiges/fehlendes Secret - abgelehnt.");
     return res.status(401).json({ error: "invalid secret" });
   }
   try {
-    return res.status(200).json(await processQuizLead(req.body || {}, { mode: QUIZ_LEADS_MODE, deps: quizDeps() }));
+    const result = await handler(req.body || {}, { mode: QUIZ_LEADS_MODE, deps: quizDeps() });
+    return res.status(result?.ok === false ? notFoundStatus : 200).json(result);
   } catch (err) {
     if (err?.status === 400) return res.status(400).json({ error: err.message });
-    await alertFailure("Quiz-Lead -> Leads fehlgeschlagen", { error: err?.message });
+    await alertFailure(failTitle, { error: err?.message });
     return res.status(500).json({ error: "processing failed" });
   }
-});
+};
+app.post("/register-quiz-lead", quizRoute(processQuizLead, "Quiz-Lead -> Leads fehlgeschlagen", 400));
+app.post("/confirm-quiz-lead", quizRoute(confirmQuizLead, "Quiz-Bestaetigung fehlgeschlagen", 404));
 
 app.listen(PORT, () => {
   console.log(`WebinarGeek-Airtable-Sync laeuft auf Port ${PORT}`);

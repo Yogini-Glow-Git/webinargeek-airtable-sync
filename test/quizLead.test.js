@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { planQuizLead, processQuizLead, QUIZ_MAGNET_RECORD_ID } from "../lib/quizLead.js";
+import { planQuizLead, processQuizLead, confirmQuizLead, QUIZ_MAGNET_RECORD_ID } from "../lib/quizLead.js";
 
 const body = () => ({
   firstname: " Anna ", email: " Anna@Test.de ", consent: true, consent_version: "2026-12-15",
@@ -69,4 +69,42 @@ test("live: Fehler beim Duplikat-Check blockiert den Lead nicht", async () => {
   const r = await processQuizLead(body(), { mode: "live", deps, log: quiet });
   assert.equal(r.ok, true);
   assert.equal(r.duplicateLeadsLinked, 0);
+});
+
+const TOKEN = "a".repeat(48);
+test("DOI: neuer Lead bekommt Status offen und Token, Antwort liefert ihn", async () => {
+  let written;
+  const deps = { findLead: async () => null, createLead: async (f) => { written = f; return { id: "recN" }; }, updateLead: async () => {} };
+  const r = await processQuizLead(body(), { mode: "live", deps, log: quiet });
+  assert.equal(written.doi_status, "offen");
+  assert.match(written.doi_token, /^[a-f0-9]{48}$/);
+  assert.equal(r.doiToken, written.doi_token);
+});
+
+test("DOI: Wiederholung behaelt Token, bestaetigter Lead bekommt keinen neuen", async () => {
+  const upd = [];
+  const mk = (fields) => ({ findLead: async () => ({ id: "recO", fields }), createLead: async () => assert.fail(), updateLead: async (id, f) => upd.push(f) });
+  const r1 = await processQuizLead(body(), { mode: "live", deps: mk({ doi_status: "offen", doi_token: TOKEN }), log: quiet });
+  assert.equal(r1.doiToken, TOKEN);
+  assert.equal("doi_token" in upd[0], false);
+  const r2 = await processQuizLead(body(), { mode: "live", deps: mk({ doi_status: "bestaetigt", doi_token: TOKEN }), log: quiet });
+  assert.equal(r2.doiStatus, "bestaetigt");
+  assert.equal("doiToken" in r2, false);
+});
+
+test("DOI bestaetigen: setzt Status, ist idempotent, kennt unbekannte und abgemeldete nicht", async () => {
+  const upd = [];
+  const lead = (st) => ({ id: "recL", fields: { first_name: "Anna", email: "a@t.de", quiz_typ_haupt: "U", quiz_typ_neben: "A", doi_status: st } });
+  const deps = (l) => ({ findByToken: async () => l, updateLead: async (id, f) => upd.push(f) });
+  const r1 = await confirmQuizLead({ token: TOKEN }, { mode: "live", deps: deps(lead("offen")) });
+  assert.equal(r1.alreadyConfirmed, false);
+  assert.equal(upd[0].doi_status, "bestaetigt");
+  assert.ok(upd[0].doi_confirmed_at);
+  assert.equal(r1.typ_haupt, "U");
+  const r2 = await confirmQuizLead({ token: TOKEN }, { mode: "live", deps: deps(lead("bestaetigt")) });
+  assert.equal(r2.alreadyConfirmed, true);
+  assert.equal(upd.length, 1);
+  assert.equal((await confirmQuizLead({ token: TOKEN }, { mode: "live", deps: deps(null) })).ok, false);
+  assert.equal((await confirmQuizLead({ token: TOKEN }, { mode: "live", deps: deps(lead("abgemeldet")) })).ok, false);
+  await assert.rejects(() => confirmQuizLead({ token: "x" }, { mode: "live", deps: deps(null) }), (e) => e.status === 400);
 });

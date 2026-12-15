@@ -191,5 +191,5 @@ unterstützt mehrere parallele Webhook-Ziele.
 
 ## POST /register-quiz-lead (Yoga-Business-Quiz)
 
-Header `X-Internal-Secret` = `QUIZ_SECRET` (ohne Secret 503). Body siehe `yoga-business-quiz/README.md`.
+Header `X-Internal-Secret` = `QUIZ_SECRET` (ohne Secret 503). Zweiter Endpoint `POST /confirm-quiz-lead {token}` setzt `doi_status = bestaetigt` (idempotent, Felder `doi_status`, `doi_token`, `doi_confirmed_at`). Body siehe `yoga-business-quiz/README.md`.
 Schreibt in `Leads`: `lead_id = quiz_{email}`, `funnel_type = quiz`, `lead_magnet = yoga_business_report_2027` (verlinkt auf `Lead-Magnete`), `quiz_typ_haupt`, `quiz_typ_neben`, `quiz_punkte`, `quiz_profil`, `quiz_antworten`, `consent_version`, UTMs. Zweites Quiz mit derselben E-Mail aktualisiert den Lead (kein Duplikat, `registered_at` bleibt). Modus `QUIZ_LEADS_MODE`: off | shadow | live (Default).
