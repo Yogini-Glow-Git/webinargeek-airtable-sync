@@ -223,3 +223,12 @@ test("Individualplan: Parser und Endpunkt-Logik", async () => {
   assert.equal(await code({ fields: { ...open.fields, payment_model: "split_pay_1370x2" } }), "404:not_individual");
   assert.equal(await code({ fields: { ...open.fields, individual_raten: "x" } }), "404:individual_raten_invalid");
 });
+
+test("Glow Up Tage: Checkbox-Feld nur bei true", async () => {
+  const a = fakeDeps();
+  await processCheckoutOrder({ ...base(), glow_up_tage: true }, { mode: "live", deps: a, log: quiet });
+  assert.equal(a.calls.find((c) => c[0] === "createDirectDeal")[1].glow_up_tage, true);
+  const b = fakeDeps();
+  await processCheckoutOrder({ ...base(), glow_up_tage: "ja" }, { mode: "live", deps: b, log: quiet });
+  assert.equal(b.calls.find((c) => c[0] === "createDirectDeal")[1].glow_up_tage, undefined);
+});
