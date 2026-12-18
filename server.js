@@ -489,7 +489,7 @@ const checkoutGet = (fn, failTitle) => async (req, res) => {
   catch (err) {
     if (err?.status === 400 || err?.status === 404) return res.status(err.status).json({ error: err.code || err.message });
     await alertFailure(failTitle, { error: err?.message });
-    return res.status(500).json({ error: "processing failed" });
+    return res.status(500).json({ error: "processing failed", detail: String(err?.message || "").replace(/https?:\/\/\S+/g, "<url>").slice(0, 200) });
   }
 };
 app.get("/orders/:id/state", checkoutGet(getCheckoutOrderState, "Kasse-Status lesen fehlgeschlagen"));
