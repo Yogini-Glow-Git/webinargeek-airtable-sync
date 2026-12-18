@@ -10,7 +10,7 @@ import { processBookingCall, processBookingCancel, CALL_TABLE as BOOKING_CALL_TA
 import { findOneByField, createRecord, updateRecord } from "./lib/airtable.js";
 import { processQuizLead, confirmQuizLead, unsubscribeQuizLead, LEADS_TABLE as QUIZ_LEADS_TABLE } from "./lib/quizLead.js";
 import { linkDuplicateLeadsByEmail } from "./lib/duplicates.js";
-import { processCheckoutOrder, processCheckoutPaid } from "./lib/checkoutOrders.js";
+import { processCheckoutOrder, processCheckoutPaid, processCheckoutInvoice } from "./lib/checkoutOrders.js";
 import { checkoutDeps } from "./lib/checkoutDeps.js";
 
 const {
@@ -480,6 +480,7 @@ const checkoutRoute = (handler, failTitle, extra = () => ({})) => async (req, re
 };
 const berlinToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 app.post("/orders", checkoutRoute(processCheckoutOrder, "Kasse-Bestellung -> Airtable fehlgeschlagen"));
+app.post("/orders/invoice", checkoutRoute(processCheckoutInvoice, "Kasse-Rechnung -> Airtable fehlgeschlagen"));
 app.post("/orders/paid", checkoutRoute(processCheckoutPaid, "Kasse-Zahlung -> Airtable fehlgeschlagen", () => ({ today: berlinToday() })));
 
 /* ============================================================

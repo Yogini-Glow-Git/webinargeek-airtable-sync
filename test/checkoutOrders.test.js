@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseCheckoutOrder, pickStub, processCheckoutOrder, processCheckoutPaid } from "../lib/checkoutOrders.js";
+import { parseCheckoutOrder, pickStub, processCheckoutOrder, processCheckoutPaid, processCheckoutInvoice } from "../lib/checkoutOrders.js";
 
 const OID = "11111111-2222-3333-4444-555555555555";
 const base = () => ({
@@ -124,4 +124,26 @@ test("paid: Rate verbuchen, doppelt = nichts, unbekannt = ok:false", async () =>
   assert.deepEqual(deps.calls[0], ["updatePayment", "recP1", { status: "paid", paid_at: "2026-12-30", paid_amount: 1370, "Eingang bestätigt": true }]);
   assert.equal((await processCheckoutPaid({ order_id: OID, rate: 2 }, { mode: "live", deps, log: quiet, today: "x" })).action, "already_paid");
   assert.equal((await processCheckoutPaid({ order_id: OID, rate: 3 }, { mode: "live", deps, log: quiet, today: "x" })).ok, false);
+});
+
+test("Rechnung in der Bestellung landet am Deal und beim Kunden", async () => {
+  const deps = fakeDeps();
+  await processCheckoutOrder({ ...base(), rechnung: { id: "inv1", nummer: "RE-BB-0094", url: "https://n/inv1", client_id: "cl1" } }, { mode: "live", deps, log: quiet });
+  const deal = deps.calls.find((c) => c[0] === "createDirectDeal")[1];
+  assert.equal(deal.rechnungsnr, "RE-BB-0094");
+  assert.equal(deal.ninja_invoice_id, "inv1");
+  assert.equal(deps.calls.find((c) => c[0] === "createKaeuferin")[1].ninja_client_id, "cl1");
+});
+
+test("Rechnung nachtraeglich: setzt Deal und Kaeuferin, zweiter Aufruf aendert nichts", async () => {
+  const deal = { id: "recD", fields: { kaeuferin: ["recK"] } };
+  const deps = { ...fakeDeps(), findDealByOrderId: async () => deal };
+  const body = { order_id: OID, ninja_invoice_id: "inv1", rechnungsnr: "RE-BB-0094", rechnung_url: "https://n/inv1", ninja_client_id: "cl1" };
+  assert.equal((await processCheckoutInvoice(body, { mode: "live", deps, log: quiet })).action, "invoice_set");
+  assert.deepEqual(deps.calls.map((c) => c[0]), ["updateDeal", "updateKaeuferin"]);
+  deal.fields.rechnungsnr = "RE-BB-0094";
+  assert.equal((await processCheckoutInvoice(body, { mode: "live", deps, log: quiet })).action, "already_applied");
+  assert.equal(deps.calls.length, 2);
+  await assert.rejects(() => processCheckoutInvoice({ order_id: OID }, { mode: "live", deps, log: quiet }), /unvollstaendig/);
+  assert.equal((await processCheckoutInvoice(body, { mode: "shadow", deps: { ...deps, findDealByOrderId: async () => ({ id: "recX", fields: {} }) }, log: quiet })).action, "would_update");
 });
