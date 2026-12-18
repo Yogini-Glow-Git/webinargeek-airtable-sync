@@ -1,0 +1,127 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { parseCheckoutOrder, pickStub, processCheckoutOrder, processCheckoutPaid } from "../lib/checkoutOrders.js";
+
+const OID = "11111111-2222-3333-4444-555555555555";
+const base = () => ({
+  order_id: OID, method: "sepa_debit", product: "Feminine Balance Yoga Ausbildung", payment_model: "split_pay_1370x2", total: 2740, listenpreis: 2740, rabatt: 0, gutschein: null,
+  training_start: "2027-02-01", contact: { vorname: "Anna", nachname: "Test", email: "Anna@Test.de", strasse: "Weg 1", plz: "90762", ort: "Fürth", land: "Deutschland" },
+  raten: [{ nr: 1, betrag: 1370, faellig: "2026-12-30" }, { nr: 2, betrag: 1370, faellig: "2027-03-01" }],
+});
+const quiet = { log() {}, warn() {}, error() {} };
+
+function fakeDeps({ deals = [], existing = null, kae = null, payments = {} } = {}) {
+  const calls = [];
+  let n = 0;
+  return {
+    calls,
+    findDealByOrderId: async () => existing,
+    findKaeuferin: async () => kae,
+    createKaeuferin: async (f) => { calls.push(["createKaeuferin", f]); return { id: "recK" }; },
+    updateKaeuferin: async (id, f) => { calls.push(["updateKaeuferin", id, f]); },
+    findDealsByEmail: async () => deals,
+    updateDeal: async (id, f) => { calls.push(["updateDeal", id, f]); },
+    createDirectDeal: async (f, c) => { calls.push(["createDirectDeal", f, c]); return { dealRecordId: "recNew", dealId: 99 }; },
+    createPayment: async (f) => { calls.push(["createPayment", f]); return { id: "recP" + ++n }; },
+    findGutschein: async (code) => (code === "OK" ? { id: "recG" } : null),
+    findPayment: async (id) => payments[id] || null,
+    updatePayment: async (id, f) => { calls.push(["updatePayment", id, f]); },
+    alert: async (t) => { calls.push(["alert", t]); },
+  };
+}
+
+test("parse: gueltige Bestellung wird normalisiert, E-Mail klein", () => {
+  const p = parseCheckoutOrder(base());
+  assert.equal(p.email, "anna@test.de");
+  assert.equal(p.orderDate, "2026-12-30");
+  assert.equal(p.raten.length, 2);
+});
+
+test("parse: Summe, Modell, UUID und Pflichtfelder werden geprueft", () => {
+  const b = base(); b.raten[1].betrag = 1300;
+  assert.throws(() => parseCheckoutOrder(b), /Summe/);
+  assert.throws(() => parseCheckoutOrder({ ...base(), order_id: "x" }), /UUID/);
+  assert.throws(() => parseCheckoutOrder({ ...base(), payment_model: "bogus" }), /payment_model/);
+  assert.throws(() => parseCheckoutOrder({ ...base(), total: 2000, raten: [{ nr: 1, betrag: 2000, faellig: "2026-12-30" }] }), /passt nicht/);
+  assert.throws(() => parseCheckoutOrder({ ...base(), method: "paypal" }), /method/);
+  const noStreet = base(); noStreet.contact.strasse = "";
+  assert.throws(() => parseCheckoutOrder(noStreet), /strasse/);
+});
+
+test("parse: mit Gutschein darf das Total vom Modell abweichen", () => {
+  const b = { ...base(), gutschein: "FREUNDIN", total: 2240, listenpreis: 2740, rabatt: 500, raten: [{ nr: 1, betrag: 870, faellig: "2026-12-30" }, { nr: 2, betrag: 1370, faellig: "2027-03-01" }] };
+  assert.equal(parseCheckoutOrder(b).rabatt, 500);
+});
+
+test("pickStub: genau ein offener Stub, Hormon Yoga nie, tote und abgerechnete Deals nicht", () => {
+  const p = parseCheckoutOrder(base());
+  const open = { id: "d1", fields: { deal_id: 1 } };
+  assert.equal(pickStub(p, [open]).stub.id, "d1");
+  assert.equal(pickStub(p, [{ id: "d2", fields: { order_date: "2026-11-01" } }]).reason, "alle_abgerechnet");
+  assert.equal(pickStub(p, [{ id: "d3", fields: { deal_stage: "storniert" } }]).stub, null);
+  assert.equal(pickStub(p, []).reason, "kein_stub");
+  assert.equal(pickStub(p, [open, { id: "d4", fields: {} }]).reason, "mehrdeutig");
+  assert.equal(pickStub({ ...p, hormonYoga: true }, [open]).reason, "hormon_yoga");
+});
+
+test("live mit Stub: Deal befuellt, Payments angelegt, order_date ZULETZT", async () => {
+  const deps = fakeDeps({ deals: [{ id: "recStub", fields: { deal_id: 7 } }] });
+  const r = await processCheckoutOrder(base(), { mode: "live", deps, log: quiet });
+  const names = deps.calls.map((c) => c[0]);
+  assert.deepEqual(names, ["createKaeuferin", "updateDeal", "createPayment", "createPayment", "updateDeal"]);
+  assert.deepEqual(deps.calls.at(-1), ["updateDeal", "recStub", { order_date: "2026-12-30" }]);
+  const first = deps.calls[1][2];
+  assert.equal(first.order_id, OID);
+  assert.equal(first.order_date, undefined);
+  assert.deepEqual(first.kaeuferin, ["recK"]);
+  assert.equal(first.bestellquelle, "checkout_app");
+  assert.equal(deps.calls[2][1].payment_id, `${OID}-R1`);
+  assert.equal(deps.calls[2][1].status, "due");
+  assert.equal(deps.calls[3][1].status, "scheduled");
+  assert.equal(deps.calls[3][1].method, "stripe_sepa");
+  assert.equal(r.dealId, 7);
+});
+
+test("live ohne Stub: Direktkauf, Kaeuferin wird aktualisiert statt doppelt angelegt", async () => {
+  const deps = fakeDeps({ kae: { id: "recOld" } });
+  const r = await processCheckoutOrder(base(), { mode: "live", deps, log: quiet });
+  assert.equal(deps.calls[0][0], "updateKaeuferin");
+  assert.equal(deps.calls[1][0], "createDirectDeal");
+  assert.equal(r.action, "create_direct");
+  assert.equal(deps.calls.at(-1)[1], "recNew");
+});
+
+test("Gutschein wird verknuepft, unbekannter Code erzeugt Hinweis und Alarm", async () => {
+  const mk = (code) => ({ ...base(), gutschein: code, total: 2240, listenpreis: 2740, rabatt: 500, raten: [{ nr: 1, betrag: 870, faellig: "2026-12-30" }, { nr: 2, betrag: 1370, faellig: "2027-03-01" }] });
+  const d1 = fakeDeps();
+  await processCheckoutOrder(mk("OK"), { mode: "live", deps: d1, log: quiet });
+  assert.deepEqual(d1.calls.find((c) => c[0] === "createDirectDeal")[1].gutschein, ["recG"]);
+  const d2 = fakeDeps();
+  const r = await processCheckoutOrder(mk("NOPE"), { mode: "live", deps: d2, log: quiet });
+  assert.ok(r.warnings.some((w) => /nicht in Airtable/.test(w)));
+  assert.ok(d2.calls.some((c) => c[0] === "alert"));
+});
+
+test("Idempotenz: bekannte order_id schreibt nichts", async () => {
+  const deps = fakeDeps({ existing: { id: "recDone", fields: { deal_id: 5 } } });
+  const r = await processCheckoutOrder(base(), { mode: "live", deps, log: quiet });
+  assert.equal(r.action, "already_applied");
+  assert.equal(deps.calls.length, 0);
+});
+
+test("shadow schreibt nichts, off tut nichts", async () => {
+  const deps = fakeDeps({ deals: [{ id: "recStub", fields: {} }] });
+  const r = await processCheckoutOrder(base(), { mode: "shadow", deps, log: quiet });
+  assert.equal(r.action, "update_stub");
+  assert.equal(deps.calls.length, 0);
+  assert.equal((await processCheckoutOrder(base(), { mode: "off", deps, log: quiet })).skipped, true);
+});
+
+test("paid: Rate verbuchen, doppelt = nichts, unbekannt = ok:false", async () => {
+  const deps = fakeDeps({ payments: { [`${OID}-R1`]: { id: "recP1", fields: { status: "due", amount: 1370 } }, [`${OID}-R2`]: { id: "recP2", fields: { status: "paid", amount: 1370 } } } });
+  const r = await processCheckoutPaid({ order_id: OID, rate: 1 }, { mode: "live", deps, log: quiet, today: "2026-12-30" });
+  assert.equal(r.action, "paid");
+  assert.deepEqual(deps.calls[0], ["updatePayment", "recP1", { status: "paid", paid_at: "2026-12-30", paid_amount: 1370, "Eingang bestätigt": true }]);
+  assert.equal((await processCheckoutPaid({ order_id: OID, rate: 2 }, { mode: "live", deps, log: quiet, today: "x" })).action, "already_paid");
+  assert.equal((await processCheckoutPaid({ order_id: OID, rate: 3 }, { mode: "live", deps, log: quiet, today: "x" })).ok, false);
+});

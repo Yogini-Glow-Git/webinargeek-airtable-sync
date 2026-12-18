@@ -10,6 +10,8 @@ import { processBookingCall, processBookingCancel, CALL_TABLE as BOOKING_CALL_TA
 import { findOneByField, createRecord, updateRecord } from "./lib/airtable.js";
 import { processQuizLead, confirmQuizLead, unsubscribeQuizLead, LEADS_TABLE as QUIZ_LEADS_TABLE } from "./lib/quizLead.js";
 import { linkDuplicateLeadsByEmail } from "./lib/duplicates.js";
+import { processCheckoutOrder, processCheckoutPaid } from "./lib/checkoutOrders.js";
+import { checkoutDeps } from "./lib/checkoutDeps.js";
 
 const {
   PORT = 3000,
@@ -37,6 +39,10 @@ const {
   // "off" | "shadow" (Default: liest nur, loggt [order-shadow], schreibt NICHTS) | "live".
   EASY2_ORDERS_MODE = "shadow",
   BOOKING_SECRET,
+  // Eigene Kasse (checkout.yogini-glow.de) -> Deals/Payments. Ohne CHECKOUT_SECRET ist der Endpoint zu (503).
+  // CHECKOUT_ORDERS_MODE: "off" | "shadow" (Default: schreibt NICHTS) | "live".
+  CHECKOUT_SECRET,
+  CHECKOUT_ORDERS_MODE = "shadow",
   BOOKING_CALLS_MODE = "shadow",
   // Yoga-Business-Quiz (dein-test.yogini-glow.de) -> Leads. Ohne QUIZ_SECRET ist der Endpoint zu (503).
   // QUIZ_LEADS_MODE: "off" | "shadow" (schreibt NICHTS) | "live" (Default).
@@ -454,6 +460,27 @@ const bookingRoute = (handler, failTitle) => async (req, res) => {
 };
 app.post("/bookings/call", bookingRoute(processBookingCall, "Terminbuchung -> Calls fehlgeschlagen"));
 app.post("/bookings/cancel", bookingRoute(processBookingCancel, "Terminstorno -> Calls fehlgeschlagen"));
+
+/* ============================================================
+   KASSE  (checkout.yogini-glow.de -> Kaeuferinnen/Deals/Payments)
+   ============================================================ */
+const checkoutRoute = (handler, failTitle, extra = () => ({})) => async (req, res) => {
+  if (!CHECKOUT_SECRET) return res.status(503).json({ error: "checkout not configured" });
+  if (!safeEqual(req.get("X-Internal-Secret") || "", CHECKOUT_SECRET)) {
+    console.warn("[checkout] ungueltiges/fehlendes Secret - abgelehnt.");
+    return res.status(401).json({ error: "invalid secret" });
+  }
+  try {
+    return res.status(200).json(await handler(req.body || {}, { mode: CHECKOUT_ORDERS_MODE, deps: checkoutDeps(), ...extra() }));
+  } catch (err) {
+    if (err?.status === 400) return res.status(400).json({ error: err.message });
+    await alertFailure(failTitle, { error: err?.message });
+    return res.status(500).json({ error: "processing failed" });
+  }
+};
+const berlinToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+app.post("/orders", checkoutRoute(processCheckoutOrder, "Kasse-Bestellung -> Airtable fehlgeschlagen"));
+app.post("/orders/paid", checkoutRoute(processCheckoutPaid, "Kasse-Zahlung -> Airtable fehlgeschlagen", () => ({ today: berlinToday() })));
 
 /* ============================================================
    QUIZ  (Yoga-Business-Quiz dein-test.yogini-glow.de -> Leads)
