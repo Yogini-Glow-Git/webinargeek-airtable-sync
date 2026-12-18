@@ -10,7 +10,7 @@ import { processBookingCall, processBookingCancel, CALL_TABLE as BOOKING_CALL_TA
 import { findOneByField, createRecord, updateRecord } from "./lib/airtable.js";
 import { processQuizLead, confirmQuizLead, unsubscribeQuizLead, LEADS_TABLE as QUIZ_LEADS_TABLE } from "./lib/quizLead.js";
 import { linkDuplicateLeadsByEmail } from "./lib/duplicates.js";
-import { processCheckoutOrder, processCheckoutPaid, processCheckoutInvoice } from "./lib/checkoutOrders.js";
+import { processCheckoutOrder, processCheckoutPaid, processCheckoutInvoice, getCheckoutOrderState, getIndividualPlan } from "./lib/checkoutOrders.js";
 import { checkoutDeps } from "./lib/checkoutDeps.js";
 
 const {
@@ -481,6 +481,19 @@ const checkoutRoute = (handler, failTitle, extra = () => ({})) => async (req, re
 const berlinToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 app.post("/orders", checkoutRoute(processCheckoutOrder, "Kasse-Bestellung -> Airtable fehlgeschlagen"));
 app.post("/orders/invoice", checkoutRoute(processCheckoutInvoice, "Kasse-Rechnung -> Airtable fehlgeschlagen"));
+// Lesende Endpunkte fuer die Kasse (Einzugs-Stopp, individueller Plan). Schreiben nichts.
+const checkoutGet = (fn, failTitle) => async (req, res) => {
+  if (!CHECKOUT_SECRET) return res.status(503).json({ error: "checkout not configured" });
+  if (!safeEqual(req.get("X-Internal-Secret") || "", CHECKOUT_SECRET)) return res.status(401).json({ error: "invalid secret" });
+  try { return res.status(200).json(await fn(req.params.id, { deps: checkoutDeps() })); }
+  catch (err) {
+    if (err?.status === 400 || err?.status === 404) return res.status(err.status).json({ error: err.code || err.message });
+    await alertFailure(failTitle, { error: err?.message });
+    return res.status(500).json({ error: "processing failed" });
+  }
+};
+app.get("/orders/:id/state", checkoutGet(getCheckoutOrderState, "Kasse-Status lesen fehlgeschlagen"));
+app.get("/deals/:id/plan", checkoutGet(getIndividualPlan, "Kasse-Individualplan lesen fehlgeschlagen"));
 app.post("/orders/paid", checkoutRoute(processCheckoutPaid, "Kasse-Zahlung -> Airtable fehlgeschlagen", () => ({ today: berlinToday() })));
 
 /* ============================================================

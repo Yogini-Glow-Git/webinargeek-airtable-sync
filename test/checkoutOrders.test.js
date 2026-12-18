@@ -153,3 +153,73 @@ test("Lieferadresse landet am Deal", async () => {
   await processCheckoutOrder({ ...base(), lieferadresse: "Anna Test, Weg 1, 90762 Fürth, Deutschland" }, { mode: "live", deps, log: quiet });
   assert.equal(deps.calls.find((c) => c[0] === "createDirectDeal")[1].lieferadresse, "Anna Test, Weg 1, 90762 Fürth, Deutschland");
 });
+
+import { dealState, getCheckoutOrderState, getIndividualPlan, parseIndividualRaten, stubFromRef } from "../lib/checkoutOrders.js";
+const REC = "recAAAAAAAAAAAAAA";
+
+test("dealState: storniert, refunded, cancelled, dead -> cancelled; sonst active", () => {
+  assert.equal(dealState({ deal_stage: "bestätigt" }).state, "active");
+  assert.equal(dealState({ deal_stage: "storniert" }).state, "cancelled");
+  assert.equal(dealState({ status: "refunded" }).state, "cancelled");
+  assert.equal(dealState({ status: { name: "cancelled" } }).state, "cancelled");
+  assert.equal(dealState({ deal_valid_flag: "dead" }).state, "cancelled");
+  assert.equal(dealState({ deal_valid_flag: "ok", status: "open" }).state, "active");
+});
+
+test("State-Endpunkt: unbekannter Deal -> unknown (kein Raten), ungueltige ID -> 400", async () => {
+  const deps = { findDealByOrderId: async () => null };
+  assert.equal((await getCheckoutOrderState(OID, { deps })).state, "unknown");
+  await assert.rejects(() => getCheckoutOrderState("x", { deps }), (e) => e.status === 400);
+  const act = { findDealByOrderId: async () => ({ id: "recD", fields: { deal_stage: "storniert" } }) };
+  const r = await getCheckoutOrderState(OID, { deps: act });
+  assert.equal(r.state, "cancelled"); assert.equal(r.found, true);
+});
+
+test("deal_ref: gueltiger offener Stub wird genommen, kein E-Mail-Lookup; ungueltig/belegt -> Fallback", async () => {
+  const stub = { id: REC, fields: { deal_id: 5 } };
+  let emailLookups = 0;
+  const mk = (getDeal) => { const d = fakeDeps({ deals: [{ id: "recOther", fields: { deal_id: 9 } }] }); const f = d.findDealsByEmail; d.findDealsByEmail = async (e) => { emailLookups++; return f(e); }; d.getDeal = getDeal; return d; };
+  let deps = mk(async () => stub);
+  let r = await processCheckoutOrder({ ...base(), deal_ref: REC }, { mode: "live", deps, log: quiet });
+  assert.equal(r.stubDealRecordId, REC); assert.equal(r.viaDealRef, true); assert.equal(emailLookups, 0);
+  deps = mk(async () => ({ id: REC, fields: { order_date: "2026-11-01" } }));
+  r = await processCheckoutOrder({ ...base(), deal_ref: REC }, { mode: "shadow", deps, log: quiet });
+  assert.equal(r.stubDealRecordId, "recOther"); assert.equal(emailLookups, 1);
+  deps = mk(async () => { throw new Error("boom"); });
+  r = await processCheckoutOrder({ ...base(), deal_ref: REC }, { mode: "shadow", deps, log: quiet });
+  assert.equal(r.stubDealRecordId, "recOther");
+  assert.equal(parseCheckoutOrder({ ...base(), deal_ref: "../../x" }).dealRef, null);
+  assert.equal(stubFromRef({ hormonYoga: true }, stub), null);
+  assert.equal(stubFromRef({}, { fields: { Payments: ["recP"] } }), null);
+  assert.equal(stubFromRef({}, { fields: { deal_valid_flag: "dead" } }), null);
+});
+
+test("order_date getrennt von Faelligkeit Rate 1 (Ueberweisung +14 Tage)", () => {
+  const p = parseCheckoutOrder({ ...base(), method: "transfer", order_date: "2026-12-16", raten: [{ nr: 1, betrag: 1370, faellig: "2026-12-30" }, { nr: 2, betrag: 1370, faellig: "2027-03-01" }] });
+  assert.equal(p.orderDate, "2026-12-16");
+  assert.equal(p.raten[0].faellig, "2026-12-30");
+  assert.equal(parseCheckoutOrder(base()).orderDate, "2026-12-30");
+});
+
+test("individual: Raten-Summe ersetzt die Tabelle, Total muss zur Summe passen", () => {
+  const b = { ...base(), payment_model: "individual", total: 1590, listenpreis: 1590, raten: [{ nr: 1, betrag: 790, faellig: "2026-12-30" }, { nr: 2, betrag: 400, faellig: "2027-03-01" }, { nr: 3, betrag: 400, faellig: "2027-04-01" }] };
+  assert.equal(parseCheckoutOrder(b).paymentModel, "individual");
+  assert.throws(() => parseCheckoutOrder({ ...b, total: 1600 }), /Summe/);
+});
+
+test("Individualplan: Parser und Endpunkt-Logik", async () => {
+  assert.deepEqual(parseIndividualRaten("790,400, 400"), [790, 400, 400]);
+  assert.deepEqual(parseIndividualRaten("790.50,400"), [790.5, 400]);
+  for (const bad of ["", "790;400", "0,400", "abc", "-5,10", "1,2,3,4,5,6,7,8,9,10,11,12,13"]) assert.equal(parseIndividualRaten(bad), null, bad);
+  const open = { id: REC, fields: { payment_model: { name: "individual" }, individual_raten: "790,400,400" } };
+  const mk = (rec) => ({ deps: { getDeal: async () => rec } });
+  assert.deepEqual(await getIndividualPlan(REC, mk(open)), { deal_ref: REC, raten: [790, 400, 400], total: 1590 });
+  const code = async (rec, id = REC) => getIndividualPlan(id, mk(rec)).then(() => "ok", (e) => `${e.status}:${e.message}`);
+  assert.equal(await code(null), "404:deal_not_found");
+  assert.equal(await code(open, "nope"), "404:deal_ref_invalid");
+  assert.equal(await code({ fields: { ...open.fields, order_date: "2026-12-01" } }), "404:deal_not_open");
+  assert.equal(await code({ fields: { ...open.fields, Payments: ["recP"] } }), "404:deal_not_open");
+  assert.equal(await code({ fields: { ...open.fields, deal_stage: "storniert" } }), "404:deal_not_open");
+  assert.equal(await code({ fields: { ...open.fields, payment_model: "split_pay_1370x2" } }), "404:not_individual");
+  assert.equal(await code({ fields: { ...open.fields, individual_raten: "x" } }), "404:individual_raten_invalid");
+});
