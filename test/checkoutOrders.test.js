@@ -147,3 +147,9 @@ test("Rechnung nachtraeglich: setzt Deal und Kaeuferin, zweiter Aufruf aendert n
   await assert.rejects(() => processCheckoutInvoice({ order_id: OID }, { mode: "live", deps, log: quiet }), /unvollstaendig/);
   assert.equal((await processCheckoutInvoice(body, { mode: "shadow", deps: { ...deps, findDealByOrderId: async () => ({ id: "recX", fields: {} }) }, log: quiet })).action, "would_update");
 });
+
+test("Lieferadresse landet am Deal", async () => {
+  const deps = fakeDeps();
+  await processCheckoutOrder({ ...base(), lieferadresse: "Anna Test, Weg 1, 90762 Fürth, Deutschland" }, { mode: "live", deps, log: quiet });
+  assert.equal(deps.calls.find((c) => c[0] === "createDirectDeal")[1].lieferadresse, "Anna Test, Weg 1, 90762 Fürth, Deutschland");
+});
