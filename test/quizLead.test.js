@@ -124,3 +124,18 @@ test("Abmelden: setzt abgemeldet, idempotent, unbekannter Token und Fehler", asy
   assert.equal((await unsubscribeQuizLead({ token: TOKEN }, { mode: "shadow", deps: deps(mk("offen")) })).ignored, true);
   await assert.rejects(() => unsubscribeQuizLead({ token: "x" }, { mode: "live", deps: deps(null) }), (e) => e.status === 400);
 });
+
+test("Plan Sichtbarkeits-Check: nutzt bestehende Felder, WhatsApp in phone, kein Typ", () => {
+  const { fields } = planQuizLead({
+    firstname: "Anna", email: "Anna@Test.de", whatsapp: "4915112345678", consent: true, consent_whatsapp: true, consent_version: "2026-12-21-sc",
+    quiz_version: "sc-2027-1", score: 62, schwaechste: "vertrauen", prioritaet: true,
+    saeulen: { gefunden: 25, vertrauen: 12, erwaehnt: 0, spezial: 25 }, antworten: { q1: "gross", q5: "google,instagram", fremd: "x" },
+    utm: { source: "facebook" },
+  });
+  assert.equal(fields.quiz_punkte, "62 | schwaechste=vertrauen | gefunden25 vertrauen12 erwaehnt0 spezial25");
+  assert.equal(fields.phone, "+4915112345678");
+  assert.match(fields.quiz_profil, /prioritaet: ja\nwhatsapp_einwilligung: ja/);
+  assert.equal(fields.quiz_antworten, "q1: gross\nq5: google,instagram");
+  assert.equal("quiz_typ_haupt" in fields, false);
+  assert.throws(() => planQuizLead({ email: "a@b.de", consent: true, quiz_version: "sc-2027-1", schwaechste: "x" }), (e) => e.status === 400);
+});
