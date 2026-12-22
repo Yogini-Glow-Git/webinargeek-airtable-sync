@@ -189,16 +189,19 @@ test("easy2: Tag, Liste, voller Name, UTM-Properties, kein subscribed", async ()
   await sendToMailTarget("easy2", { ...planWaitlistLead(body()), lastName: "Muster" }, { env: { EASY2_API_KEY: "k" }, fetchFn: c.fetchFn });
   assert.equal(c.reqs[0].url, "https://yogini-glow.easy2.de/api/site/contacts");
   assert.deepEqual(c.reqs[0].body, {
-    email: "anna@test.de", name: "Anna Muster", tags: ["Warteliste-2026-Lead"], subscriberLists: [178254506],
+    email: "anna@test.de", name: "Anna Muster", subscriberLists: [178254506],
     properties: [
       { name: "utm_source", value: "facebook", type: "string" },
       { name: "utm_medium", value: "paid", type: "string" },
       { name: "utm_campaign", value: "123456789012345678", type: "string" },
     ],
   });
+  // Kennzeichen erst im zweiten Aufruf, sonst startet die Serie bei neuen Kontakten nicht
+  assert.deepEqual(c.reqs[1].body, { email: "anna@test.de", tags: ["Warteliste-2026-Lead"] });
+  assert.equal(c.reqs.length, 2);
   for (const utm of NO_UTM) {
     await sendToMailTarget("easy2", planWaitlistLead(body({ utm })), { env: { EASY2_API_KEY: "k" }, fetchFn: c.fetchFn });
-    assert.equal("properties" in c.reqs.at(-1).body, false);
+    assert.equal("properties" in c.reqs.at(-2).body, false);
   }
   const off = capture(200, { id: 1, subscribed: false });
   assert.equal((await sendToMailTarget("easy2", planWaitlistLead(body()), { env: { EASY2_API_KEY: "k" }, fetchFn: off.fetchFn })).unsubscribed, true);
