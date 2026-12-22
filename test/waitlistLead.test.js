@@ -184,7 +184,7 @@ function capture(status = 200, json = { id: 1 }) {
   return { reqs, fetchFn: async (url, o) => { reqs.push({ url, ...o, body: o.body && JSON.parse(o.body) }); return Response.json(json, { status }); } };
 }
 
-test("easy2: Tag, Liste, voller Name, UTM-Properties, kein subscribed", async () => {
+test("easy2: Tag, Liste, voller Name, UTM-Properties, subscribed nur bei neuen", async () => {
   const c = capture();
   await sendToMailTarget("easy2", { ...planWaitlistLead(body()), lastName: "Muster" }, { env: { EASY2_API_KEY: "k" }, fetchFn: c.fetchFn });
   assert.equal(c.reqs[0].url, "https://yogini-glow.easy2.de/api/site/contacts");
@@ -197,8 +197,15 @@ test("easy2: Tag, Liste, voller Name, UTM-Properties, kein subscribed", async ()
     ],
   });
   // Kennzeichen erst im zweiten Aufruf, sonst startet die Serie bei neuen Kontakten nicht
-  assert.deepEqual(c.reqs[1].body, { email: "anna@test.de", tags: ["Warteliste-2026-Lead"] });
+  assert.deepEqual(c.reqs[1].body, { email: "anna@test.de", tags: ["Warteliste-2026-Lead", "Warteliste-2026-nurture-aktiv"] });
   assert.equal(c.reqs.length, 2);
+  // Nur gerade erst angelegte Kontakte werden abonniert, egal ob Sekunden oder Millisekunden
+  for (const [createdOn, soll] of [[Date.now(), true], [Math.floor(Date.now() / 1000), true], [Date.now() - 864e5, undefined], [undefined, undefined]]) {
+    const n = capture(200, { id: 1, createdOn });
+    await sendToMailTarget("easy2", planWaitlistLead(body()), { env: { EASY2_API_KEY: "k" }, fetchFn: n.fetchFn });
+    assert.equal(n.reqs[0].body.subscribed, undefined);
+    assert.equal(n.reqs[1].body.subscribed, soll);
+  }
   for (const utm of NO_UTM) {
     await sendToMailTarget("easy2", planWaitlistLead(body({ utm })), { env: { EASY2_API_KEY: "k" }, fetchFn: c.fetchFn });
     assert.equal("properties" in c.reqs.at(-2).body, false);
