@@ -7,8 +7,10 @@ import { alertFailure } from "./lib/alert.js";
 import { processOrderCreated } from "./lib/orders.js";
 import { orderDeps } from "./lib/orderDeps.js";
 import { processBookingCall, processBookingCancel, CALL_TABLE as BOOKING_CALL_TABLE, LEAD_TABLE as BOOKING_LEAD_TABLE } from "./lib/bookings.js";
-import { findOneByField, createRecord, updateRecord } from "./lib/airtable.js";
+import { plunkSender, findCallsByEmail, findHistory } from "./lib/plunkDeps.js";
+import { findOneByField, findAllByField, createRecord, updateRecord } from "./lib/airtable.js";
 import { processQuizLead, confirmQuizLead, unsubscribeQuizLead, LEADS_TABLE as QUIZ_LEADS_TABLE } from "./lib/quizLead.js";
+import { processWaitlistLead, sendToMailTarget, redact as redactWaitlist, LEADS_TABLE as WAITLIST_LEADS_TABLE } from "./lib/waitlistLead.js";
 import { linkDuplicateLeadsByEmail } from "./lib/duplicates.js";
 import { processCheckoutOrder, processCheckoutPaid, processCheckoutInvoice, getCheckoutOrderState, getIndividualPlan } from "./lib/checkoutOrders.js";
 import { checkoutDeps } from "./lib/checkoutDeps.js";
@@ -44,10 +46,21 @@ const {
   CHECKOUT_SECRET,
   CHECKOUT_ORDERS_MODE = "shadow",
   BOOKING_CALLS_MODE = "shadow",
+  // Buchungen und Kaeufe -> Plunk (PLUNK_API_URL, PLUNK_API_KEY, PLUNK_PUBLIC_KEY). Wirkt nur, wo der jeweilige Weg selbst "live" ist.
+  // PLUNK_EVENTS_MODE: "off" (Default) | "shadow" (schreibt NICHTS) | "live".
+  PLUNK_EVENTS_MODE = "off",
   // Yoga-Business-Quiz (dein-test.yogini-glow.de) -> Leads. Ohne QUIZ_SECRET ist der Endpoint zu (503).
   // QUIZ_LEADS_MODE: "off" | "shadow" (schreibt NICHTS) | "live" (Default).
   QUIZ_SECRET,
   QUIZ_LEADS_MODE = "live",
+  // Wartelisten-Seite (warteliste.yogini-glow.de) -> Leads. Ohne WAITLIST_SECRET ist der Endpoint zu (503).
+  // WAITLIST_LEADS_MODE: "off" (Default) | "shadow" (schreibt NICHTS) | "live".
+  // WAITLIST_MAIL_TARGET: "none" (Default) | "easy2" (EASY2_API_KEY) | "plunk" (PLUNK_API_URL, PLUNK_API_KEY, PLUNK_PUBLIC_KEY).
+  WAITLIST_SECRET,
+  WAITLIST_LEADS_MODE = "off",
+  WAITLIST_MAIL_TARGET = "none",
+  // Name des Leads-Felds fuer den Zeitpunkt der Einwilligung. Erst setzen, wenn das Feld in Airtable existiert.
+  WAITLIST_CONSENT_AT_FIELD = "",
   WG_REGISTRATION_EVENTS = "webinar_subscribed,participant.registered,subscription_created,registration_created",
 } = process.env;
 
@@ -270,7 +283,7 @@ app.post("/webhooks/easy2", async (req, res) => {
     }
 
     if (event === "order_created") {
-      const result = await processOrderCreated(body, { mode: EASY2_ORDERS_MODE, deps: orderDeps });
+      const result = await processOrderCreated(body, { mode: EASY2_ORDERS_MODE, deps: { ...orderDeps, ...plunkEvents } });
       return res.status(200).json({ ok: true, ...result });
     }
 
@@ -437,12 +450,16 @@ app.get("/next-broadcast", async (req, res) => {
    Das Terminmodul hat keinen eigenen Airtable-Zugang: es meldet jede Buchung
    hierher, der Service bleibt einziger Schreiber. Ohne BOOKING_SECRET ist der
    Endpoint zu (503). Modus per BOOKING_CALLS_MODE: off | shadow | live. */
+const plunkEvents = plunkSender(PLUNK_EVENTS_MODE.trim().toLowerCase());
 const bookingDeps = () => ({
   findCall: (id) => findOneByField(BOOKING_CALL_TABLE, "call_id", id),
   createCall: (fields) => createRecord(BOOKING_CALL_TABLE, fields),
   findLeadByEmail: (email) => findOneByField(BOOKING_LEAD_TABLE, "email", email),
   createLead: (fields) => createRecord(BOOKING_LEAD_TABLE, fields),
   updateCall: (id, fields) => updateRecord(BOOKING_CALL_TABLE, id, fields),
+  findCallsByEmail,
+  alert: alertFailure,
+  ...plunkEvents,
 });
 const bookingRoute = (handler, failTitle) => async (req, res) => {
   if (!BOOKING_SECRET) return res.status(503).json({ error: "bookings not configured" });
@@ -471,7 +488,7 @@ const checkoutRoute = (handler, failTitle, extra = () => ({})) => async (req, re
     return res.status(401).json({ error: "invalid secret" });
   }
   try {
-    return res.status(200).json(await handler(req.body || {}, { mode: CHECKOUT_ORDERS_MODE, deps: checkoutDeps(), ...extra() }));
+    return res.status(200).json(await handler(req.body || {}, { mode: CHECKOUT_ORDERS_MODE, deps: { ...checkoutDeps(), ...plunkEvents }, ...extra() }));
   } catch (err) {
     if (err?.status === 400) return res.status(400).json({ error: err.message });
     await alertFailure(failTitle, { error: err?.message });
@@ -524,6 +541,41 @@ const quizRoute = (handler, failTitle, notFoundStatus) => async (req, res) => {
 app.post("/register-quiz-lead", quizRoute(processQuizLead, "Quiz-Lead -> Leads fehlgeschlagen", 400));
 app.post("/confirm-quiz-lead", quizRoute(confirmQuizLead, "Quiz-Bestaetigung fehlgeschlagen", 404));
 app.post("/unsubscribe-quiz-lead", quizRoute(unsubscribeQuizLead, "Quiz-Abmeldung fehlgeschlagen", 404));
+
+/* ============================================================
+   WARTELISTE  (warteliste.yogini-glow.de -> Leads, danach Mailtool)
+   ============================================================ */
+const waitlistDeps = () => ({
+  findLead: (id) => findOneByField(WAITLIST_LEADS_TABLE, "lead_id", id),
+  findLeadsByEmail: (email) => findAllByField(WAITLIST_LEADS_TABLE, "email", email),
+  createLead: (fields) => createRecord(WAITLIST_LEADS_TABLE, fields),
+  updateLead: (id, fields) => updateRecord(WAITLIST_LEADS_TABLE, id, fields),
+  linkDuplicates: (recordId, email) => linkDuplicateLeadsByEmail(recordId, email),
+  findHistory,
+  sendMail: (target, plan) => sendToMailTarget(target, plan),
+  alert: alertFailure,
+});
+app.post("/register-waitlist-lead", async (req, res) => {
+  if (!WAITLIST_SECRET) return res.status(503).json({ error: "waitlist not configured" });
+  if (!safeEqual(req.get("X-Internal-Secret") || "", WAITLIST_SECRET)) {
+    console.warn("[warteliste] ungueltiges/fehlendes Secret - abgelehnt.");
+    return res.status(401).json({ error: "invalid secret" });
+  }
+  try {
+    const result = await processWaitlistLead(req.body || {}, {
+      mode: WAITLIST_LEADS_MODE.trim().toLowerCase(),
+      mailTarget: WAITLIST_MAIL_TARGET.trim().toLowerCase() || "none",
+      consentAtField: WAITLIST_CONSENT_AT_FIELD.trim(),
+      deps: waitlistDeps(),
+    });
+    // "off" ist hier 503 statt 200: die Seite darf keinen Erfolg zeigen, wenn nichts gespeichert wurde.
+    return res.status(result.ignored ? 503 : 200).json(result);
+  } catch (err) {
+    if (err?.status === 400) return res.status(400).json({ error: err.message });
+    await alertFailure("Warteliste-Lead -> Leads fehlgeschlagen", { error: redactWaitlist(err?.message) });
+    return res.status(500).json({ error: "processing failed" });
+  }
+});
 
 app.listen(PORT, () => {
   console.log(`WebinarGeek-Airtable-Sync laeuft auf Port ${PORT}`);

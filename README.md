@@ -193,3 +193,34 @@ unterstützt mehrere parallele Webhook-Ziele.
 
 Header `X-Internal-Secret` = `QUIZ_SECRET` (ohne Secret 503). Zweiter Endpoint `POST /confirm-quiz-lead {token}` setzt `doi_status = bestaetigt` (idempotent, Felder `doi_status`, `doi_token`, `doi_confirmed_at`). Body siehe `yoga-business-quiz/README.md`.
 Schreibt in `Leads`: `lead_id = quiz_{email}`, `funnel_type = quiz`, `lead_magnet = yoga_business_report_2027` (verlinkt auf `Lead-Magnete`), `quiz_typ_haupt`, `quiz_typ_neben`, `quiz_punkte`, `quiz_profil`, `quiz_antworten`, `consent_version`, UTMs. Zweites Quiz mit derselben E-Mail aktualisiert den Lead (kein Duplikat, `registered_at` bleibt). Modus `QUIZ_LEADS_MODE`: off | shadow | live (Default).
+
+## POST /register-waitlist-lead (Wartelisten-Seite)
+
+Header `X-Internal-Secret` = `WAITLIST_SECRET` (ohne Secret 503). Body: `first_name`, `email`, `consent: true`, `consent_version`, `consent_at` (ISO), `event_id`, `page_url`, `utm {source, medium, campaign, content, term, fbclid}`. `event_id`, `page_url` und `fbclid` werden nicht gespeichert.
+Schreibt in `Leads` dieselbe Form wie der Easy2-Webhook für Liste 178254506 (`lead_id = easy2_{email}`, `funnel_type = easy2_direct`, `lead_magnet = ausbildungsbroschuere`), dazu `consent_version`. Bei bestehendem Lead bleiben `registered_at`, Vorname, Nachname und Telefon erhalten, `lead_magnet` wird ersetzt. UTMs werden nur ersetzt, wenn der neue Eintrag welche mitbringt (`direct`/`none`/`direct-organic` zählt nicht als Herkunft).
+
+| Variable | Werte |
+|---|---|
+| `WAITLIST_LEADS_MODE` | `off` (Default, antwortet 503), `shadow` (schreibt nichts, antwortet `{shadow:true}`), `live` |
+| `WAITLIST_MAIL_TARGET` | `none` (Default), `easy2` (braucht `EASY2_API_KEY`), `plunk` (braucht `PLUNK_API_URL`, `PLUNK_API_KEY`, `PLUNK_PUBLIC_KEY`) |
+| `WAITLIST_CONSENT_AT_FIELD` | leer (Default) oder Name eines Felds in `Leads` für den Zeitpunkt der Einwilligung. Das Feld muss vorher existieren, sonst lehnt Airtable jeden Eintrag ab |
+
+Ein Mailfehler lässt den Airtable-Lead stehen und löst `alertFailure` aus. Abgemeldete Kontakte werden nicht wieder angemeldet, das Team bekommt dafür eine Meldung mit der Record-ID. Bei Plunk braucht das einen Key mit Leserecht auf `GET /contacts/{id}`, bei Easy2 das Feld `subscribed` in der Antwort (nicht live geprüft).
+
+## Buchungen und Käufe an Plunk
+
+Der Service meldet Termin- und Kaufstand an Plunk, damit die Wartelisten-Serie nach Buchung oder Kauf aufhört. Code: `lib/plunk.js`, `lib/plunkDeps.js`.
+
+| Auslöser | Event | Felder |
+|---|---|---|
+| `/bookings/call` | `termin_gebucht` | `termin_status`, `termin_typ`, `termin_at` |
+| `/bookings/cancel` | `termin_abgesagt` | wie oben. Gibt es einen weiteren aktiven Termin (Umbuchung), bleibt `gebucht` |
+| `/orders` und Easy2-Bestellungen | `gekauft` | `kaeuferin`, `kauf_<produkt>`, `letzter_kauf_at` |
+| `/register-waitlist-lead` (Ziel `plunk`) | `warteliste_eingetragen` | zusätzlich die Vorgeschichte aus `Calls` und `Deals`. Ohne aktiven Termin `termin_status = keiner` |
+
+`PLUNK_EVENTS_MODE`: `off` (Default), `shadow` (sucht nur den Kontakt), `live`. Braucht `PLUNK_API_URL`, `PLUNK_API_KEY` (sk_, zum Lesen) und `PLUNK_PUBLIC_KEY` (pk_, nur damit nimmt `/v1/track` Events an) und wirkt nur, wo der jeweilige Weg selbst `live` ist (`BOOKING_CALLS_MODE`, `CHECKOUT_ORDERS_MODE`, `EASY2_ORDERS_MODE`). Die Vorgeschichte beim Eintrag hängt nur an `WAITLIST_MAIL_TARGET=plunk`.
+
+- Unbekannte Kontakte werden nicht angelegt, `/v1/track` würde sie ohne Einwilligung abonnieren.
+- Aktiver Termin: nicht abgesagt und höchstens 30 Tage her. Easy2-Termine ohne `termin_status` und Wiedervorlagen in der Zukunft zählen mit.
+- Plunk-Fehler lösen `alertFailure` aus, Buchung und Bestellung laufen weiter. Nachholen mit `node scripts/plunk-abgleich.js` (Probelauf) und `--schreiben`.
+- Stornierte Käufe setzen nichts zurück, die Serie bleibt gestoppt.
