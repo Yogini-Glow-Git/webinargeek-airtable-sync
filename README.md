@@ -194,6 +194,10 @@ unterstützt mehrere parallele Webhook-Ziele.
 Header `X-Internal-Secret` = `QUIZ_SECRET` (ohne Secret 503). Zweiter Endpoint `POST /confirm-quiz-lead {token}` setzt `doi_status = bestaetigt` (idempotent, Felder `doi_status`, `doi_token`, `doi_confirmed_at`). Body siehe `yoga-business-quiz/README.md`.
 Schreibt in `Leads`: `lead_id = quiz_{email}`, `funnel_type = quiz`, `lead_magnet = yoga_business_report_2027` (verlinkt auf `Lead-Magnete`), `quiz_typ_haupt`, `quiz_typ_neben`, `quiz_punkte`, `quiz_profil`, `quiz_antworten`, `consent_version`, UTMs. Zweites Quiz mit derselben E-Mail aktualisiert den Lead (kein Duplikat, `registered_at` bleibt). Modus `QUIZ_LEADS_MODE`: off | shadow | live (Default).
 
+### Unbestaetigte Quiz-Eintraege loeschen
+
+`QUIZ_CLEANUP_DAYS` (leer oder unter 7 = aus): taeglich werden Quiz-Leads mit `doi_status = offen` geloescht, deren `registered_at` aelter ist. Leads mit Termin, Deal oder Webinar bleiben. Den Plunk-Kontakt loescht der Lauf nur, wenn ihn allein die Bestaetigungsmail angelegt hat. Macht jemand das Quiz nochmal, beginnt die Frist neu. `POST /quiz-cleanup-preview` (Header wie oben, Body `{"tage": 30}` optional) zaehlt nur und loescht nie.
+
 ## POST /register-waitlist-lead (Wartelisten-Seite)
 
 Header `X-Internal-Secret` = `WAITLIST_SECRET` (ohne Secret 503). Body: `first_name`, `email`, `consent: true`, `consent_version`, `consent_at` (ISO), `event_id`, `page_url`, `utm {source, medium, campaign, content, term, fbclid}`. `event_id`, `page_url` und `fbclid` werden nicht gespeichert.

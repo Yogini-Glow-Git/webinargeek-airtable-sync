@@ -8,9 +8,10 @@ import { processOrderCreated } from "./lib/orders.js";
 import { orderDeps } from "./lib/orderDeps.js";
 import { processBookingCall, processBookingCancel, CALL_TABLE as BOOKING_CALL_TABLE, LEAD_TABLE as BOOKING_LEAD_TABLE } from "./lib/bookings.js";
 import { plunkSender, findCallsByEmail, findHistory } from "./lib/plunkDeps.js";
-import { findOneByField, findAllByField, createRecord, updateRecord } from "./lib/airtable.js";
+import { findOneByField, findAllByField, createRecord, updateRecord, deleteRecord, getRecord, listByFormula } from "./lib/airtable.js";
 import { processQuizLead, confirmQuizLead, unsubscribeQuizLead, LEADS_TABLE as QUIZ_LEADS_TABLE } from "./lib/quizLead.js";
 import { quizPlunkDeps } from "./lib/quizPlunk.js";
+import { cleanupDays, deleteQuizContact, openLeadsFormula, previewCleanup, runCleanup, scheduleCleanup } from "./lib/quizCleanup.js";
 import { processWaitlistLead, sendToMailTarget, redact as redactWaitlist, LEADS_TABLE as WAITLIST_LEADS_TABLE } from "./lib/waitlistLead.js";
 import { linkDuplicateLeadsByEmail } from "./lib/duplicates.js";
 import { processCheckoutOrder, processCheckoutPaid, processCheckoutInvoice, getCheckoutOrderState, getIndividualPlan } from "./lib/checkoutOrders.js";
@@ -57,6 +58,8 @@ const {
   // QUIZ_MAIL_TARGET: "none" (Default, das Quiz mailt selbst) | "plunk" (PLUNK_API_URL, PLUNK_API_KEY, PLUNK_PUBLIC_KEY, QUIZ_DOI_TEMPLATE).
   QUIZ_MAIL_TARGET = "none",
   QUIZ_DOI_TEMPLATE,
+  // Unbestaetigte Quiz-Eintraege nach so vielen Tagen loeschen. Leer oder unter 7 = aus.
+  QUIZ_CLEANUP_DAYS = "",
   // Wartelisten-Seite (warteliste.yogini-glow.de) -> Leads. Ohne WAITLIST_SECRET ist der Endpoint zu (503).
   // WAITLIST_LEADS_MODE: "off" (Default) | "shadow" (schreibt NICHTS) | "live".
   // WAITLIST_MAIL_TARGET: "none" (Default) | "easy2" (EASY2_API_KEY) | "plunk" (PLUNK_API_URL, PLUNK_API_KEY, PLUNK_PUBLIC_KEY).
@@ -546,6 +549,21 @@ const quizRoute = (handler, failTitle, notFoundStatus) => async (req, res) => {
 app.post("/register-quiz-lead", quizRoute(processQuizLead, "Quiz-Lead -> Leads fehlgeschlagen", 400));
 app.post("/confirm-quiz-lead", quizRoute(confirmQuizLead, "Quiz-Bestaetigung fehlgeschlagen", 404));
 app.post("/unsubscribe-quiz-lead", quizRoute(unsubscribeQuizLead, "Quiz-Abmeldung fehlgeschlagen", 404));
+
+const CLEANUP_DAYS = QUIZ_LEADS_MODE === "live" ? cleanupDays(QUIZ_CLEANUP_DAYS) : 0;
+const cleanupDeps = {
+  listOpen: () => listByFormula(QUIZ_LEADS_TABLE, openLeadsFormula),
+  getLead: (id) => getRecord(QUIZ_LEADS_TABLE, id),
+  deleteLead: (id) => deleteRecord(QUIZ_LEADS_TABLE, id),
+  ...(QUIZ_MAIL_TARGET.trim().toLowerCase() === "plunk" ? { deleteContact: deleteQuizContact } : {}),
+  alert: alertFailure,
+};
+// Vorschau: zaehlt nur, loescht nie. Body {tage} optional, sonst die eingestellte Frist.
+app.post("/quiz-cleanup-preview", quizRoute(
+  async (body) => ({ aktiv: CLEANUP_DAYS, ...(await previewCleanup({ days: Number.isInteger(body.tage) && body.tage >= 0 ? body.tage : CLEANUP_DAYS || 30, deps: cleanupDeps })) }),
+  "Quiz-Loeschvorschau fehlgeschlagen", 404));
+if (CLEANUP_DAYS) scheduleCleanup(() => runCleanup({ days: CLEANUP_DAYS, deps: cleanupDeps }));
+console.log(`[quiz-loeschung] ${CLEANUP_DAYS ? `an, nach ${CLEANUP_DAYS} Tagen` : "aus"}`);
 
 /* ============================================================
    WARTELISTE  (warteliste.yogini-glow.de -> Leads, danach Mailtool)

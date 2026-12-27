@@ -45,7 +45,7 @@ test("shadow schreibt nichts, off ignoriert", async () => {
   assert.equal((await processQuizLead(body(), { mode: "off", deps, log: quiet })).ignored, true);
 });
 
-test("live: legt neu an, bei Wiederholung nur Update ohne registered_at", async () => {
+test("live: legt neu an, bei Wiederholung nur Update, registered_at bleibt nur bei bestaetigten", async () => {
   const calls = [];
   const deps = {
     findLead: async () => null,
@@ -57,11 +57,14 @@ test("live: legt neu an, bei Wiederholung nur Update ohne registered_at", async 
   assert.equal(r1.action, "created");
   assert.equal(r1.duplicateLeadsLinked, 1);
   assert.ok(calls[0][1].registered_at);
-  deps.findLead = async () => ({ id: "recOLD" });
+  deps.findLead = async () => ({ id: "recOLD", fields: { doi_status: "bestaetigt" } });
   const r2 = await processQuizLead(body(), { mode: "live", deps, log: quiet });
   assert.equal(r2.action, "updated");
   assert.equal(calls[1][0], "update");
   assert.equal("registered_at" in calls[1][2], false);
+  deps.findLead = async () => ({ id: "recOPEN", fields: { doi_status: "offen", doi_token: "a".repeat(48) } });
+  await processQuizLead(body(), { mode: "live", deps, log: quiet });
+  assert.ok(Date.parse(calls[2][2].registered_at) > Date.now() - 60_000, "offen: Loeschfrist beginnt neu");
 });
 
 test("live: Fehler beim Duplikat-Check blockiert den Lead nicht", async () => {
