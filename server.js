@@ -10,6 +10,7 @@ import { processBookingCall, processBookingCancel, CALL_TABLE as BOOKING_CALL_TA
 import { plunkSender, findCallsByEmail, findHistory } from "./lib/plunkDeps.js";
 import { findOneByField, findAllByField, createRecord, updateRecord } from "./lib/airtable.js";
 import { processQuizLead, confirmQuizLead, unsubscribeQuizLead, LEADS_TABLE as QUIZ_LEADS_TABLE } from "./lib/quizLead.js";
+import { quizPlunkDeps } from "./lib/quizPlunk.js";
 import { processWaitlistLead, sendToMailTarget, redact as redactWaitlist, LEADS_TABLE as WAITLIST_LEADS_TABLE } from "./lib/waitlistLead.js";
 import { linkDuplicateLeadsByEmail } from "./lib/duplicates.js";
 import { processCheckoutOrder, processCheckoutPaid, processCheckoutInvoice, getCheckoutOrderState, getIndividualPlan } from "./lib/checkoutOrders.js";
@@ -53,6 +54,9 @@ const {
   // QUIZ_LEADS_MODE: "off" | "shadow" (schreibt NICHTS) | "live" (Default).
   QUIZ_SECRET,
   QUIZ_LEADS_MODE = "live",
+  // QUIZ_MAIL_TARGET: "none" (Default, das Quiz mailt selbst) | "plunk" (PLUNK_API_URL, PLUNK_API_KEY, PLUNK_PUBLIC_KEY, QUIZ_DOI_TEMPLATE).
+  QUIZ_MAIL_TARGET = "none",
+  QUIZ_DOI_TEMPLATE,
   // Wartelisten-Seite (warteliste.yogini-glow.de) -> Leads. Ohne WAITLIST_SECRET ist der Endpoint zu (503).
   // WAITLIST_LEADS_MODE: "off" (Default) | "shadow" (schreibt NICHTS) | "live".
   // WAITLIST_MAIL_TARGET: "none" (Default) | "easy2" (EASY2_API_KEY) | "plunk" (PLUNK_API_URL, PLUNK_API_KEY, PLUNK_PUBLIC_KEY).
@@ -522,6 +526,7 @@ const quizDeps = () => ({
   updateLead: (id, fields) => updateRecord(QUIZ_LEADS_TABLE, id, fields),
   linkDuplicates: (recordId, email) => linkDuplicateLeadsByEmail(recordId, email),
   findByToken: (token) => findOneByField(QUIZ_LEADS_TABLE, "doi_token", token),
+  ...quizPlunkDeps(QUIZ_MAIL_TARGET.trim().toLowerCase(), { templateId: QUIZ_DOI_TEMPLATE, findHistory, alert: alertFailure }),
 });
 const quizRoute = (handler, failTitle, notFoundStatus) => async (req, res) => {
   if (!QUIZ_SECRET) return res.status(503).json({ error: "quiz not configured" });
