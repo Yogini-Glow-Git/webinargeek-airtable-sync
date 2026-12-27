@@ -12,18 +12,20 @@ test("Frist: nur ganze Zahlen ab 7, sonst aus", () => {
   assert.deepEqual(["30", " 30 ", "", undefined, "0", "3", "-30", "abc", "30.5"].map(cleanupDays), [30, 30, 0, 0, 0, 0, 0, 0, 0]);
 });
 
-test("faellig nur offen, quiz_, aelter als die Frist und ohne Termin oder Deal", () => {
+test("faellig nur offen, quiz_, aelter als die Frist und nicht in Bearbeitung", () => {
   assert.equal(judge(lead(), 30, now), "loeschen");
   assert.equal(judge(lead({ duplicate_leads: ["rect1WUeOT0J7HLFG"] }), 30, now), "loeschen");
-  assert.equal(judge(lead({ calls: ["rect1WUeOT0J7HLFG"] }), 30, now), "behalten");
+  assert.equal(judge(lead({ Calls: ["rect1WUeOT0J7HLFG"] }), 30, now), "behalten");
+  for (const over of [{ Notiz: "angerufen" }, { nachfassen_am: "2027-03-01" }, { next_action_owner: ["rect1WUeOT0J7HLFG"] }]) assert.equal(judge(lead(over), 30, now), "behalten");
+  assert.equal(judge(lead({ Calls: [], Notiz: "", "From field: duplicate_leads": ["rect1WUeOT0J7HLFG"] }), 30, now), "loeschen");
   for (const over of [{ registered_at: ago(29) }, { registered_at: "" }, { registered_at: undefined }, { doi_status: "bestaetigt" }, { doi_status: "abgemeldet" }, { doi_status: undefined }, { lead_id: "easy2_a@b.de" }]) {
     assert.equal(judge(lead(over), 30, now), "", JSON.stringify(over));
   }
 });
 
 test("Vorschau zaehlt und schreibt nichts", async () => {
-  const deps = { listOpen: async () => [lead(), lead({ registered_at: ago(1) }), lead({ calls: ["rect1WUeOT0J7HLFG"] })], deleteLead: () => assert.fail("nicht loeschen") };
-  assert.deepEqual(await previewCleanup({ days: 30, deps, now }), { ok: true, tage: 30, offen: 3, faellig: 1, verknuepft: 1 });
+  const deps = { listOpen: async () => [lead(), lead({ registered_at: ago(1) }), lead({ Calls: ["rect1WUeOT0J7HLFG"] })], deleteLead: () => assert.fail("nicht loeschen") };
+  assert.deepEqual(await previewCleanup({ days: 30, deps, now }), { ok: true, tage: 30, offen: 3, faellig: 1, in_bearbeitung: 1 });
 });
 
 test("Lauf: liest frisch, erst Plunk, dann Airtable; inzwischen Bestaetigte bleiben", async () => {

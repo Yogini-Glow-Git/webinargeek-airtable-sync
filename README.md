@@ -196,7 +196,7 @@ Schreibt in `Leads`: `lead_id = quiz_{email}`, `funnel_type = quiz`, `lead_magne
 
 ### Unbestaetigte Quiz-Eintraege loeschen
 
-`QUIZ_CLEANUP_DAYS` (leer oder unter 7 = aus): taeglich werden Quiz-Leads mit `doi_status = offen` geloescht, deren `registered_at` aelter ist. Leads mit Termin, Deal oder Webinar bleiben. Den Plunk-Kontakt loescht der Lauf nur, wenn ihn allein die Bestaetigungsmail angelegt hat. Macht jemand das Quiz nochmal, beginnt die Frist neu. `POST /quiz-cleanup-preview` (Header wie oben, Body `{"tage": 30}` optional) zaehlt nur und loescht nie.
+`QUIZ_CLEANUP_DAYS` (leer oder unter 7 = aus): taeglich werden Quiz-Leads mit `doi_status = offen` geloescht, deren `registered_at` aelter ist. Leads mit Termin, Webinar, Wiedervorlage oder Notiz bleiben. Den Plunk-Kontakt loescht der Lauf nur, wenn ihn allein die Bestaetigungsmail angelegt hat. Macht jemand das Quiz nochmal, beginnt die Frist neu. `POST /quiz-cleanup-preview` (Header wie oben, Body `{"tage": 30}` optional) zaehlt nur und loescht nie.
 
 ## POST /register-waitlist-lead (Wartelisten-Seite)
 

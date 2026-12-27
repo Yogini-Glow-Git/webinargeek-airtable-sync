@@ -562,7 +562,7 @@ const cleanupDeps = {
 app.post("/quiz-cleanup-preview", quizRoute(
   async (body) => ({ aktiv: CLEANUP_DAYS, ...(await previewCleanup({ days: Number.isInteger(body.tage) && body.tage >= 0 ? body.tage : CLEANUP_DAYS || 30, deps: cleanupDeps })) }),
   "Quiz-Loeschvorschau fehlgeschlagen", 404));
-if (CLEANUP_DAYS) scheduleCleanup(() => runCleanup({ days: CLEANUP_DAYS, deps: cleanupDeps }));
+if (CLEANUP_DAYS) scheduleCleanup(() => runCleanup({ days: CLEANUP_DAYS, deps: cleanupDeps }), { alert: alertFailure });
 console.log(`[quiz-loeschung] ${CLEANUP_DAYS ? `an, nach ${CLEANUP_DAYS} Tagen` : "aus"}`);
 
 /* ============================================================
