@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { planBookingCall, processBookingCall, processBookingCancel, CLOSER_IDS } from "../lib/bookings.js";
+import { quizText } from "../lib/quizText.js";
 
 const body = () => ({
   fields: { call_id: "book_123e4567-e89b-12d3-a456-426614174000", scheduled_at: "2026-12-16T15:30:00.000Z", booking_email: " Anna@Test.de ", phone: "+49 170 1234567", termin_typ: "Webinar-Orientierungsgespräch", desired_start: "Später", fremd: "x" },
@@ -99,14 +100,18 @@ function quizDeps({ byId = {}, byPhone = [], byEmail = null } = {}) {
 test("Quiz-Gespräch: Antworten stehen lesbar am Call, unbekannte Kürzel bleiben sichtbar", async () => {
   const deps = quizDeps({ byId: { "quiz_anna@test.de": quizLead }, byEmail: quizLead });
   const r = await processBookingCall(quizBody(), { mode: "live", deps, log: quiet });
-  assert.equal(deps.calls[0].quiz_ergebnis, "Score: 42 von 100\nGefunden werden 20/25 · Vertrauen beweisen 5/25 · Erwähnt werden 12/25 · Spezialisierung 5/25\nSchwächste Säule: Vertrauen beweisen\n\nWichtigstes Ziel für 2027: Neues Wissen aneignen und eine Spezialisierung aufbauen\nSchon Schritte Richtung Nische: neu_im_quiz\nUnterrichtet wo: Kleinstadt, Auf dem Land\nKursauslastung: Schwankt stark");
+  const t = deps.calls[0].quiz_ergebnis, [oben, unten, punkte] = t.split("\n\n");
+  assert.match(oben, /^BRIEFING\nWer: Kleinstadt, auf dem Land\. Kurse schwanken stark\.\nZiel 2027: /);
+  assert.match(oben, /Tipp zum Mitgeben: .*Google-Bewertung/);
+  assert.match(unten, /^ALLE ANTWORTEN\nWichtigstes Ziel für 2027: Neues Wissen/); assert.match(unten, /Schritte Richtung Nische: neu_im_quiz/);
+  assert.match(punkte, /^Score: 42 von 100\n.*Vertrauen beweisen 5\/25.*\nSchwächste Säule: Vertrauen beweisen$/);
   assert.equal(r.quizErgebnis, deps.calls[0].quiz_ergebnis);
   assert.equal(deps.leads.length, 0);
 });
 test("Quiz-Gespräch: andere E-Mail, gleiche Telefonnummer findet das Ergebnis, neuer Lead behält die Herkunft quiz", async () => {
   const deps = quizDeps({ byPhone: [{ id: "x", fields: {} }, quizLead] });
   await processBookingCall(quizBody(), { mode: "live", deps, log: quiet });
-  assert.match(deps.calls[0].quiz_ergebnis, /^Score: 42/);
+  assert.match(deps.calls[0].quiz_ergebnis, /Score: 42 von 100/);
   assert.equal(deps.leads[0].funnel_type, "quiz");
 });
 test("Quiz-Gespräch: ohne Ergebnis steht ein Hinweis, andere Termintypen bekommen kein Quiz-Feld", async () => {
@@ -121,4 +126,21 @@ test("Quiz-Gespräch: Suche schlägt fehl, dann wird nichts geschrieben und der 
   const deps = { ...quizDeps(), findLeadByLeadId: async () => { throw new Error("Airtable weg"); } };
   await assert.rejects(processBookingCall(quizBody(), { mode: "live", deps, log: quiet }), /Airtable weg/);
   assert.equal(deps.calls.length, 0);
+});
+const brief = (antworten, buchung) => quizText({ quiz_profil: "version: sc-2027-2", quiz_punkte: "10 | schwaechste=gefunden | gefunden0", quiz_antworten: Object.entries(antworten).map(([k, v]) => `${k}: ${v}`).join("\n") }, buchung);
+test("Briefing: der erste Widerspruch wird zum Aufhänger, passend zu dem, was sie schon macht", () => {
+  const frauen = { q9: "fast_nur", q12: "verdienen", q4: "gut" };
+  assert.match(brief({ ...frauen, q10: "geplant" }), /Einstieg: „Du möchtest 2027 mehr pro Stunde verdienen, und zu dir kommen vor allem Frauen\. Was hat dich bisher davon abgehalten/);
+  assert.match(brief({ ...frauen, q10: "nein", q3: "hatha,schwanger" }), /Du gibst auch schon Schwangeren-/);
+  assert.match(brief({ ...frauen, q10: "nein", q13: "ueberlege" }), /Du überlegst auch schon/);
+  assert.match(brief({ ...frauen, q10: "nein", q13: "nein" }), /Welche Themen bringen sie mit/);
+  assert.match(brief({ q9: "gemischt", q12: "voll", q6: "nichts" }), /Aufhänger: Will volle Kurse, weiß nicht, woher/);
+  assert.match(brief({ q9: "gemischt", q12: "verdienen", q4: "gut" }), /Aufhänger: Kurse sind gut besucht/);
+  assert.match(brief({ q9: "wenige", q12: "nische", q13: "ueberlege" }), /Spezialisierung aufbauen und überlegst noch/);
+});
+test("Briefing: Wunschthema und Frage aus dem Formular stehen dabei, fehlende Antworten erzeugen keine leeren Zeilen", () => {
+  const t = brief({ q12: "leben" }, { thema: "Die Frau in all ihren Lebensphasen", frage: "Was kostet\n das?" });
+  assert.match(t, /\nWunschthema: Die Frau in all ihren Lebensphasen\nIhre Frage vorab: Was kostet das\?\n\nALLE ANTWORTEN/);
+  assert.doesNotMatch(t, /undefined|Wer:/);
+  assert.doesNotMatch(brief({ q1: "land" }), /Einstieg|Aufhänger|undefined/);
 });
