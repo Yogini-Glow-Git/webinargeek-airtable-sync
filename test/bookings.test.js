@@ -88,3 +88,37 @@ test("Erstgespräch: ohne vorhandenen Lead wird ein easy2_direct-Lead angelegt u
   await processBookingCall({ ...mk("Warteliste"), fields: { ...mk("Warteliste").fields, booking_email: "neu@test.de", call_id: "book_123e4567-e89b-12d3-a456-426614174003" } }, { mode: "live", deps, log: quiet });
   assert.equal(leads.length, 1);
 });
+
+/* ---------- Gespraech aus dem Sichtbarkeits-Check ---------- */
+const quizLead = { id: "recQuiz", fields: { quiz_profil: "version: sc-2027-2\nprioritaet: ja", quiz_punkte: "42 | schwaechste=vertrauen | gefunden20 vertrauen5 erwaehnt12 spezial5", quiz_antworten: "q1: klein,land\nq4: schwankt\nq12: nische\nq13: neu_im_quiz" } };
+const quizBody = () => { const b = body(); b.fields.termin_typ = "Quiz-Orientierungsgespräch"; b.lead = { name: "Anna Test", phone: "+49 170 1234567" }; return b; };
+function quizDeps({ byId = {}, byPhone = [], byEmail = null } = {}) {
+  const calls = [], leads = [];
+  return { calls, leads, findCall: async () => null, createCall: async (f) => { calls.push(f); return { id: "recCall" }; }, updateCall: async () => ({}), findLeadByEmail: async () => byEmail, createLead: async (f) => { leads.push(f); return { id: "recNeu" }; }, findLeadByLeadId: async (id) => byId[id] || null, findLeadsByPhone: async (p) => (p === "+491701234567" ? byPhone : []) };
+}
+test("Quiz-Gespräch: Antworten stehen lesbar am Call, unbekannte Kürzel bleiben sichtbar", async () => {
+  const deps = quizDeps({ byId: { "quiz_anna@test.de": quizLead }, byEmail: quizLead });
+  const r = await processBookingCall(quizBody(), { mode: "live", deps, log: quiet });
+  assert.equal(deps.calls[0].quiz_ergebnis, "Score: 42 von 100\nGefunden werden 20/25 · Vertrauen beweisen 5/25 · Erwähnt werden 12/25 · Spezialisierung 5/25\nSchwächste Säule: Vertrauen beweisen\n\nWichtigstes Ziel für 2027: Neues Wissen aneignen und eine Spezialisierung aufbauen\nSchon Schritte Richtung Nische: neu_im_quiz\nUnterrichtet wo: Kleinstadt, Auf dem Land\nKursauslastung: Schwankt stark");
+  assert.equal(r.quizErgebnis, deps.calls[0].quiz_ergebnis);
+  assert.equal(deps.leads.length, 0);
+});
+test("Quiz-Gespräch: andere E-Mail, gleiche Telefonnummer findet das Ergebnis, neuer Lead behält die Herkunft quiz", async () => {
+  const deps = quizDeps({ byPhone: [{ id: "x", fields: {} }, quizLead] });
+  await processBookingCall(quizBody(), { mode: "live", deps, log: quiet });
+  assert.match(deps.calls[0].quiz_ergebnis, /^Score: 42/);
+  assert.equal(deps.leads[0].funnel_type, "quiz");
+});
+test("Quiz-Gespräch: ohne Ergebnis steht ein Hinweis, andere Termintypen bekommen kein Quiz-Feld", async () => {
+  const deps = quizDeps();
+  await processBookingCall(quizBody(), { mode: "live", deps, log: quiet });
+  assert.match(deps.calls[0].quiz_ergebnis, /kein Ergebnis/);
+  const b = quizBody(); b.fields.termin_typ = "Warteliste";
+  assert.equal((await processBookingCall(b, { mode: "live", deps, log: quiet })).quizErgebnis, undefined);
+  assert.equal(deps.calls[1].quiz_ergebnis, undefined);
+});
+test("Quiz-Gespräch: Suche schlägt fehl, dann wird nichts geschrieben und der Aufruf kann wiederholt werden", async () => {
+  const deps = { ...quizDeps(), findLeadByLeadId: async () => { throw new Error("Airtable weg"); } };
+  await assert.rejects(processBookingCall(quizBody(), { mode: "live", deps, log: quiet }), /Airtable weg/);
+  assert.equal(deps.calls.length, 0);
+});

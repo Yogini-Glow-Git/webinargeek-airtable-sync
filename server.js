@@ -462,6 +462,8 @@ const bookingDeps = () => ({
   findCall: (id) => findOneByField(BOOKING_CALL_TABLE, "call_id", id),
   createCall: (fields) => createRecord(BOOKING_CALL_TABLE, fields),
   findLeadByEmail: (email) => findOneByField(BOOKING_LEAD_TABLE, "email", email),
+  findLeadByLeadId: (id) => findOneByField(BOOKING_LEAD_TABLE, "lead_id", id),
+  findLeadsByPhone: (phone) => findAllByField(BOOKING_LEAD_TABLE, "phone", phone),
   createLead: (fields) => createRecord(BOOKING_LEAD_TABLE, fields),
   updateCall: (id, fields) => updateRecord(BOOKING_CALL_TABLE, id, fields),
   findCallsByEmail,
