@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { QUIZ_FEHLT } from "../lib/quizText.js";
 import { planQuizLead, processQuizLead, confirmQuizLead, unsubscribeQuizLead, QUIZ_MAGNET_RECORD_ID } from "../lib/quizLead.js";
 
 const body = () => ({
@@ -141,4 +142,28 @@ test("Plan Sichtbarkeits-Check: nutzt bestehende Felder, WhatsApp in phone, kein
   assert.equal(fields.quiz_antworten, "q1: gross\nq5: google,instagram");
   assert.equal("quiz_typ_haupt" in fields, false);
   assert.throws(() => planQuizLead({ email: "a@b.de", consent: true, quiz_version: "sc-2027-1", schwaechste: "x" }), (e) => e.status === 400);
+});
+
+/* ---------- Test erst nach der Buchung ---------- */
+const check27 = (mehr = {}) => ({ firstname: "Anna", email: "Anna@test.de", consent: true, consent_whatsapp: true, whatsapp: "491701234567", quiz_version: "sc-2027-2", score: 42, schwaechste: "vertrauen", saeulen: { gefunden: 20, vertrauen: 5, erwaehnt: 12, spezial: 5 }, antworten: { q1: "klein", q12: "nische" }, event_id: "0b9f6a52-5b1e-4b7e-9d51-0f7f3a1c2d3e", ...mehr });
+const FEHLT_ALT = "Zu dieser E-Mail und Telefonnummer gibt es kein Ergebnis aus dem Sichtbarkeits-Check. Vielleicht hat sie im Test eine andere Adresse angegeben.";
+function nachDeps(calls, existing = null) {
+  const neu = {}, leads = [], alarm = [];
+  return { neu, leads, alarm, findLead: async () => existing, createLead: async (f) => { leads.push(f); return { id: "recL" }; }, updateLead: async (_, f) => { leads.push(f); }, findOpenQuizCalls: async () => calls, updateCall: async (id, f) => { neu[id] = f; }, alert: async (t) => { alarm.push(t); } };
+}
+test("Nachtragen: Kennung steht am Lead, Ergebnis kommt an passende Termine, fremde bleiben unberührt", async () => {
+  const mk = (id, f) => ({ id, fields: { quiz_ergebnis: QUIZ_FEHLT, ...f } });
+  const calls = [mk("mail", { booking_email: "ANNA@test.de" }), mk("tel", { booking_email: "b@test.de", phone: "+49 170 1234567" }), mk("fremd", { booking_email: "c@test.de", phone: "+49 170 7654321" }), mk("leer", { booking_email: "", phone: "" }), mk("alt", { booking_email: "anna@test.de", quiz_ergebnis: FEHLT_ALT }), mk("schon", { booking_email: "anna@test.de", quiz_ergebnis: "BRIEFING\nWer: x" })];
+  for (const existing of [null, { id: "recL", fields: { doi_status: "bestaetigt" } }]) {
+    const deps = nachDeps(calls, existing);
+    assert.equal((await processQuizLead(check27(), { deps, log: quiet })).ok, true);
+    assert.match(deps.leads[0].quiz_profil, /^version: sc-2027-2\n[^]*\ncheck: 0b9f6a52-5b1e-4b7e-9d51-0f7f3a1c2d3e$/);
+    assert.deepEqual(Object.keys(deps.neu).sort(), ["alt", "mail", "tel"]);
+    assert.match(deps.neu.mail.quiz_ergebnis, /^BRIEFING[^]*Score: 42 von 100/);
+  }
+});
+test("Nachtragen: Fehler verliert den Lead nicht, ungültige Kennung wird nicht gespeichert", async () => {
+  const deps = { ...nachDeps([]), findOpenQuizCalls: async () => { throw new Error("weg"); } };
+  assert.equal((await processQuizLead(check27({ event_id: "a b" }), { deps, log: quiet })).ok, true);
+  assert.equal(deps.alarm.length, 1); assert.equal(/check:/.test(deps.leads[0].quiz_profil), false);
 });

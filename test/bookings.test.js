@@ -144,3 +144,21 @@ test("Briefing: Wunschthema und Frage aus dem Formular stehen dabei, fehlende An
   assert.doesNotMatch(t, /undefined|Wer:/);
   assert.doesNotMatch(brief({ q1: "land" }), /Einstieg|Aufhänger|undefined/);
 });
+
+test("Quiz-Gespräch: Kennung aus dem Test findet das Ergebnis auch bei anderer E-Mail und Nummer", async () => {
+  const check = "0b9f6a52-5b1e-4b7e-9d51-0f7f3a1c2d3e", gesucht = [];
+  const deps = { ...quizDeps(), findLeadByCheck: async (c) => { gesucht.push(c); return quizLead; } };
+  const b = quizBody(); b.lead.check = check;
+  await processBookingCall(b, { mode: "live", deps, log: quiet });
+  assert.deepEqual(gesucht, [check]); assert.match(deps.calls[0].quiz_ergebnis, /Score: 42 von 100/);
+  assert.equal("check" in deps.leads[0], false); // kein Airtable-Feld
+  const boese = quizBody(); boese.lead.check = "x'), 1, {email}";
+  await processBookingCall(boese, { mode: "live", deps, log: quiet });
+  assert.equal(gesucht.length, 1); assert.match(deps.calls[1].quiz_ergebnis, /kein Ergebnis/);
+});
+test("Quiz-Gespräch: unbekannte Kennung fällt auf E-Mail und Telefon zurück", async () => {
+  const deps = { ...quizDeps({ byId: { "quiz_anna@test.de": quizLead } }), findLeadByCheck: async () => null };
+  const b = quizBody(); b.lead.check = "0b9f6a52-5b1e";
+  await processBookingCall(b, { mode: "live", deps, log: quiet });
+  assert.match(deps.calls[0].quiz_ergebnis, /Score: 42/);
+});

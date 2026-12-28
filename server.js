@@ -9,7 +9,7 @@ import { orderDeps } from "./lib/orderDeps.js";
 import { processBookingCall, processBookingCancel, CALL_TABLE as BOOKING_CALL_TABLE, LEAD_TABLE as BOOKING_LEAD_TABLE } from "./lib/bookings.js";
 import { plunkSender, findCallsByEmail, findHistory } from "./lib/plunkDeps.js";
 import { findOneByField, findAllByField, createRecord, updateRecord, deleteRecord, getRecord, listByFormula } from "./lib/airtable.js";
-import { processQuizLead, confirmQuizLead, unsubscribeQuizLead, LEADS_TABLE as QUIZ_LEADS_TABLE } from "./lib/quizLead.js";
+import { processQuizLead, confirmQuizLead, unsubscribeQuizLead, offeneTermineFormel, LEADS_TABLE as QUIZ_LEADS_TABLE } from "./lib/quizLead.js";
 import { quizPlunkDeps } from "./lib/quizPlunk.js";
 import { cleanupDays, deleteQuizContact, openLeadsFormula, previewCleanup, runCleanup, scheduleCleanup } from "./lib/quizCleanup.js";
 import { processWaitlistLead, sendToMailTarget, redact as redactWaitlist, LEADS_TABLE as WAITLIST_LEADS_TABLE } from "./lib/waitlistLead.js";
@@ -464,6 +464,7 @@ const bookingDeps = () => ({
   findLeadByEmail: (email) => findOneByField(BOOKING_LEAD_TABLE, "email", email),
   findLeadByLeadId: (id) => findOneByField(BOOKING_LEAD_TABLE, "lead_id", id),
   findLeadsByPhone: (phone) => findAllByField(BOOKING_LEAD_TABLE, "phone", phone),
+  findLeadByCheck: async (check) => (await listByFormula(BOOKING_LEAD_TABLE, `FIND('check: ${check}', {quiz_profil})`))[0] || null, // check ist geprueft (cleanCheck)
   createLead: (fields) => createRecord(BOOKING_LEAD_TABLE, fields),
   updateCall: (id, fields) => updateRecord(BOOKING_CALL_TABLE, id, fields),
   findCallsByEmail,
@@ -529,6 +530,9 @@ const quizDeps = () => ({
   findLead: (id) => findOneByField(QUIZ_LEADS_TABLE, "lead_id", id),
   createLead: (fields) => createRecord(QUIZ_LEADS_TABLE, fields),
   updateLead: (id, fields) => updateRecord(QUIZ_LEADS_TABLE, id, fields),
+  findOpenQuizCalls: () => listByFormula(BOOKING_CALL_TABLE, offeneTermineFormel),
+  updateCall: (id, fields) => updateRecord(BOOKING_CALL_TABLE, id, fields),
+  alert: alertFailure,
   linkDuplicates: (recordId, email) => linkDuplicateLeadsByEmail(recordId, email),
   findByToken: (token) => findOneByField(QUIZ_LEADS_TABLE, "doi_token", token),
   ...quizPlunkDeps(QUIZ_MAIL_TARGET.trim().toLowerCase(), { templateId: QUIZ_DOI_TEMPLATE, findHistory, alert: alertFailure }),
