@@ -232,3 +232,13 @@ test("Glow Up Tage: Checkbox-Feld nur bei true", async () => {
   await processCheckoutOrder({ ...base(), glow_up_tage: "ja" }, { mode: "live", deps: b, log: quiet });
   assert.equal(b.calls.find((c) => c[0] === "createDirectDeal")[1].glow_up_tage, undefined);
 });
+
+test("Klarna: volle Summe als eine Zahlung, Zahlart heisst wie bisher klarna", async () => {
+  const deps = fakeDeps();
+  const b = { ...base(), method: "klarna", payment_model: "einmalzahlung_2690", total: 2690, listenpreis: 2690, raten: [{ nr: 1, betrag: 2690, faellig: "2026-12-30" }] };
+  const p = parseCheckoutOrder(b);
+  assert.equal(p.method, "klarna"); assert.equal(p.raten.length, 1);
+  await processCheckoutOrder(b, { mode: "live", deps, log: quiet });
+  const methods = deps.calls.flatMap((c) => c.slice(1)).filter((x) => x && typeof x === "object").flatMap((x) => [x.method, x.payment_method]).filter(Boolean);
+  assert.ok(methods.length >= 2); assert.ok(methods.every((m) => m === "klarna"));
+});
