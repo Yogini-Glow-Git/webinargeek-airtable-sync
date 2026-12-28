@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { planWaitlistLead, processWaitlistLead, sendToMailTarget, redact, WAITLIST_MAGNET_RECORD_ID } from "../lib/waitlistLead.js";
+import { planWaitlistLead, processWaitlistLead, sendToMailTarget, redact, PLUNK_DEFAULTS, WAITLIST_MAGNET_RECORD_ID } from "../lib/waitlistLead.js";
 
 const body = (over = {}) => ({
   first_name: " Anna ", email: " Anna@Test.de ", consent: true, consent_version: "warteliste-2026-12",
@@ -215,11 +215,12 @@ test("easy2: Tag, Liste, voller Name, UTM-Properties, subscribed nur bei neuen",
 });
 
 test("plunk: Event und Felder laut Wiki, kein subscribed, Ziffern-IDs als Text", async () => {
-  const c = capture();
+  const c = capture(200, { found: ["anna@test.de"] }); // bekannter Kontakt, also keine Startwerte
   const env = { PLUNK_API_URL: "https://plunk.example/", PLUNK_API_KEY: "sk", PLUNK_PUBLIC_KEY: "pk" };
   await sendToMailTarget("plunk", planWaitlistLead(body({ utm: { source: "fb", campaign: "123456789012345678", term: "{{ad.name}}" } })), { env, fetchFn: c.fetchFn });
-  assert.equal(c.reqs[0].url, "https://plunk.example/v1/track");
-  assert.deepEqual(c.reqs[0].body, {
+  assert.equal(c.reqs[0].url, "https://plunk.example/contacts/lookup");
+  assert.equal(c.reqs[2].url, "https://plunk.example/v1/track");
+  assert.deepEqual(c.reqs[2].body, {
     event: "warteliste_eingetragen", email: "anna@test.de",
     data: {
       firstname: "Anna", warteliste_jahrgang: "2026", einwilligung_at: "2026-12-20T10:00:00.000Z",
@@ -233,6 +234,7 @@ test("plunk: ohne Herkunft keine utm-Felder, Status wird nur gelesen", async () 
   const send = async (contact) => {
     const reqs = [];
     const fetchFn = async (url, o) => {
+      if (url.endsWith("/contacts/lookup")) return Response.json({ found: [] });
       reqs.push({ url, ...o });
       return url.endsWith("/v1/track") ? Response.json({ success: true, data: { contact: "c1" } }) : contact();
     };
@@ -294,9 +296,62 @@ test("Route: ohne Secret 503, falsches Secret 401, off 503, shadow 200, unguelti
 test("plunk: Event mit Public Key, Status lesen mit Secret Key, fehlender Key wird benannt", async () => {
   const env = { PLUNK_API_URL: "https://plunk.example", PLUNK_API_KEY: "sk", PLUNK_PUBLIC_KEY: "pk" };
   const keys = [];
-  const fetchFn = async (url, init) => { keys.push([new URL(url).pathname, init.headers.Authorization]); return { ok: true, json: async () => ({ data: { contact: "c1" }, subscribed: true }) }; };
+  const fetchFn = async (url, init) => { keys.push([new URL(url).pathname, init.headers.Authorization]); return { ok: true, json: async () => ({ data: { contact: "c1" }, subscribed: true, found: [] }) }; };
   const plan = { fields: { email: "a@test.de", first_name: "Anna" }, hasUtm: false, consentAt: "2026-12-22T10:00:00.000Z" };
   await sendToMailTarget("plunk", plan, { env, fetchFn });
-  assert.deepEqual(keys, [["/v1/track", "Bearer pk"], ["/contacts/c1", "Bearer sk"]]);
+  assert.deepEqual(keys, [["/contacts/lookup", "Bearer sk"], ["/v1/track", "Bearer pk"], ["/contacts/c1", "Bearer sk"]]);
   await assert.rejects(sendToMailTarget("plunk", plan, { env: { ...env, PLUNK_PUBLIC_KEY: "" }, fetchFn }), /PLUNK_PUBLIC_KEY fehlt/);
+});
+
+test("plunk: Startwerte nur bei neuen Kontakten, echte Kaeufe gewinnen, Fehler der Pruefung stoppt nichts", async () => {
+  const env = { PLUNK_API_URL: "https://plunk.example", PLUNK_API_KEY: "sk", PLUNK_PUBLIC_KEY: "pk" };
+  const send = async (lookup, history = {}) => {
+    let data;
+    const fetchFn = async (url, o) => {
+      if (url.endsWith("/contacts/lookup")) return lookup();
+      if (url.endsWith("/v1/track")) { data = JSON.parse(o.body).data; return Response.json({ data: { contact: "c1" } }); }
+      return Response.json({ subscribed: true });
+    };
+    return { r: await sendToMailTarget("plunk", { ...planWaitlistLead(body()), history }, { env, fetchFn }), data: () => data };
+  };
+  const neu = () => Response.json({ found: [] });
+  const ohne = (await send(neu)).data();
+  for (const [k, v] of Object.entries(PLUNK_DEFAULTS)) assert.equal(ohne[k], v, k);
+  const mit = (await send(neu, { kaeuferin: true, kauf_feminine_balance: true })).data();
+  assert.equal(mit.kaeuferin, true);
+  assert.equal(mit.kauf_feminine_balance, true);
+  assert.equal(mit.kauf_hormon_yoga, false);
+  const bekannt = await send(() => Response.json({ found: ["anna@test.de"] }));
+  const kaputt = await send(() => Response.json({}, { status: 500 }));
+  for (const x of [bekannt, kaputt]) for (const k of Object.keys(PLUNK_DEFAULTS)) assert.equal(k in x.data(), false, k);
+  assert.equal(bekannt.r.defaultsUnchecked, undefined);
+  assert.equal(kaputt.r.defaultsUnchecked, true);
+  // Die Meldung ans Team nennt die Record-ID, der Eintrag bleibt erfolgreich
+  const f = fake({ mailResult: { defaultsUnchecked: true } });
+  assert.equal((await live(body(), f, "plunk")).ok, true);
+  assert.match(JSON.stringify(f.calls.alert), /ohne Startwerte/);
+});
+
+test("plunk: gesperrte LinkedIn-Kontakte werden mit dem Eintrag abonniert, Abgemeldete nicht", async () => {
+  const env = { PLUNK_API_URL: "https://plunk.example", PLUNK_API_KEY: "sk", PLUNK_PUBLIC_KEY: "pk" };
+  const send = async (contact) => {
+    let sent;
+    const fetchFn = async (url, o) => {
+      if (url.endsWith("/contacts/lookup")) return Response.json({ found: ["anna@test.de"] });
+      if (url.endsWith("/v1/track")) { sent = JSON.parse(o.body); return Response.json({ data: { contact: "c1" } }); }
+      if (url.includes("/contacts?")) return contact();
+      return Response.json({ subscribed: true });
+    };
+    await sendToMailTarget("plunk", planWaitlistLead(body()), { env, fetchFn });
+    return sent;
+  };
+  const row = (over) => () => Response.json({ data: [{ email: "xanna@test.de", subscribed: false, data: { kontaktart: "meetalfred" } }, { email: "anna@test.de", ...over }] });
+  const li = await send(row({ subscribed: false, data: { kontaktart: "meetalfred" } }));
+  assert.equal(li.subscribed, true);
+  assert.equal(li.data.kontaktart, "newsletter");
+  for (const c of [row({ subscribed: false, data: {} }), row({ subscribed: false, data: { kontaktart: "newsletter" } }), row({ subscribed: true, data: { kontaktart: "meetalfred" } }), () => Response.json({}, { status: 500 })]) {
+    const s = await send(c);
+    assert.equal("subscribed" in s, false);
+    assert.equal("kontaktart" in s.data, false);
+  }
 });
