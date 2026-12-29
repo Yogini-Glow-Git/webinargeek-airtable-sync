@@ -9,7 +9,7 @@ import { orderDeps } from "./lib/orderDeps.js";
 import { processBookingCall, processBookingCancel, CALL_TABLE as BOOKING_CALL_TABLE, LEAD_TABLE as BOOKING_LEAD_TABLE } from "./lib/bookings.js";
 import { plunkSender, findCallsByEmail, findHistory } from "./lib/plunkDeps.js";
 import { findOneByField, findAllByField, createRecord, updateRecord, deleteRecord, getRecord, listByFormula } from "./lib/airtable.js";
-import { processQuizLead, confirmQuizLead, unsubscribeQuizLead, offeneTermineFormel, LEADS_TABLE as QUIZ_LEADS_TABLE } from "./lib/quizLead.js";
+import { processQuizLead, confirmQuizLead, getQuizResult, unsubscribeQuizLead, offeneTermineFormel, LEADS_TABLE as QUIZ_LEADS_TABLE } from "./lib/quizLead.js";
 import { quizPlunkDeps } from "./lib/quizPlunk.js";
 import { cleanupDays, deleteQuizContact, openLeadsFormula, previewCleanup, runCleanup, scheduleCleanup } from "./lib/quizCleanup.js";
 import { processWaitlistLead, sendToMailTarget, redact as redactWaitlist, LEADS_TABLE as WAITLIST_LEADS_TABLE } from "./lib/waitlistLead.js";
@@ -535,6 +535,7 @@ const quizDeps = () => ({
   alert: alertFailure,
   linkDuplicates: (recordId, email) => linkDuplicateLeadsByEmail(recordId, email),
   findByToken: (token) => findOneByField(QUIZ_LEADS_TABLE, "doi_token", token),
+  findByCode: (code) => findOneByField(QUIZ_LEADS_TABLE, "ergebnis_code", code),
   ...quizPlunkDeps(QUIZ_MAIL_TARGET.trim().toLowerCase(), { templateId: QUIZ_DOI_TEMPLATE, findHistory, alert: alertFailure }),
 });
 const quizRoute = (handler, failTitle, notFoundStatus) => async (req, res) => {
@@ -555,6 +556,7 @@ const quizRoute = (handler, failTitle, notFoundStatus) => async (req, res) => {
 app.post("/register-quiz-lead", quizRoute(processQuizLead, "Quiz-Lead -> Leads fehlgeschlagen", 400));
 app.post("/confirm-quiz-lead", quizRoute(confirmQuizLead, "Quiz-Bestaetigung fehlgeschlagen", 404));
 app.post("/unsubscribe-quiz-lead", quizRoute(unsubscribeQuizLead, "Quiz-Abmeldung fehlgeschlagen", 404));
+app.post("/quiz-result", quizRoute(getQuizResult, "Quiz-Ergebnis nicht abrufbar", 404));
 
 const CLEANUP_DAYS = QUIZ_LEADS_MODE === "live" ? cleanupDays(QUIZ_CLEANUP_DAYS) : 0;
 const cleanupDeps = {
