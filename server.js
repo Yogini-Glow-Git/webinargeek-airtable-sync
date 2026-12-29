@@ -512,7 +512,7 @@ app.post("/orders/invoice", checkoutRoute(processCheckoutInvoice, "Kasse-Rechnun
 const checkoutGet = (fn, failTitle) => async (req, res) => {
   if (!CHECKOUT_SECRET) return res.status(503).json({ error: "checkout not configured" });
   if (!safeEqual(req.get("X-Internal-Secret") || "", CHECKOUT_SECRET)) return res.status(401).json({ error: "invalid secret" });
-  try { return res.status(200).json(await fn(req.params.id, { deps: checkoutDeps() })); }
+  try { return res.status(200).json(await fn(req.params.id, { deps: checkoutDeps(), query: req.query })); }
   catch (err) {
     if (err?.status === 400 || err?.status === 404) return res.status(err.status).json({ error: err.code || err.message });
     await alertFailure(failTitle, { error: err?.message });

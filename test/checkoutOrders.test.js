@@ -154,7 +154,7 @@ test("Lieferadresse landet am Deal", async () => {
   assert.equal(deps.calls.find((c) => c[0] === "createDirectDeal")[1].lieferadresse, "Anna Test, Weg 1, 90762 Fürth, Deutschland");
 });
 
-import { dealState, getCheckoutOrderState, getIndividualPlan, parseIndividualRaten, stubFromRef } from "../lib/checkoutOrders.js";
+import { dealState, rateState, getCheckoutOrderState, getIndividualPlan, parseIndividualRaten, stubFromRef } from "../lib/checkoutOrders.js";
 const REC = "recAAAAAAAAAAAAAA";
 
 test("dealState: storniert, refunded, cancelled, dead -> cancelled; sonst active", () => {
@@ -173,6 +173,28 @@ test("State-Endpunkt: unbekannter Deal -> unknown (kein Raten), ungueltige ID ->
   const act = { findDealByOrderId: async () => ({ id: "recD", fields: { deal_stage: "storniert" } }) };
   const r = await getCheckoutOrderState(OID, { deps: act });
   assert.equal(r.state, "cancelled"); assert.equal(r.found, true);
+});
+
+test("rateState: nur offen darf eingezogen werden", () => {
+  const s = (f) => rateState({ amount: 490, ...f }).state;
+  for (const status of ["scheduled", "due", "overdue", "failed", undefined, { name: "scheduled" }]) assert.equal(s({ status }), "open");
+  assert.equal(s({ status: "paid" }), "paid"); assert.equal(s({ status: { name: "paid" } }), "paid");
+  assert.equal(s({ status: "scheduled", "Eingang bestätigt": true }), "paid"); // Haken gesetzt, Automation noch nicht gelaufen
+  assert.equal(s({ status: "scheduled", paid_amount: 490 }), "paid"); assert.equal(s({ status: "overdue", paid_amount: 500 }), "paid");
+  assert.deepEqual(rateState({ amount: 490, status: "overdue", paid_amount: 200.5 }), { state: "partial", paid_amount: 200.5, amount: 490 });
+  assert.equal(s({ status: "scheduled", paid_amount: 0 }), "open");
+  assert.equal(s({ status: "cancelled" }), "blocked"); assert.equal(s({ status: "refunded" }), "blocked");
+  assert.equal(rateState(undefined).state, "missing");
+});
+
+test("State-Endpunkt mit rate: fragt genau diese Rate ab, ohne rate wie bisher", async () => {
+  const gefragt = [];
+  const deps = { findDealByOrderId: async () => ({ id: "recD", fields: { deal_stage: "bestätigt" } }), findPayment: async (id) => { gefragt.push(id); return id.endsWith("-R3") ? { id: "recP", fields: { status: "paid", amount: 490 } } : null; } };
+  const r = await getCheckoutOrderState(OID, { deps, query: { rate: "3" } });
+  assert.equal(r.state, "active"); assert.deepEqual(r.rate, { nr: 3, state: "paid" }); assert.deepEqual(gefragt, [`${OID}-R3`]);
+  assert.deepEqual((await getCheckoutOrderState(OID, { deps, query: { rate: "4" } })).rate, { nr: 4, state: "missing" });
+  assert.equal("rate" in (await getCheckoutOrderState(OID, { deps })), false); assert.equal(gefragt.length, 2);
+  for (const rate of ["x", "0", "13", "1.5"]) await assert.rejects(() => getCheckoutOrderState(OID, { deps, query: { rate } }), (e) => e.status === 400);
 });
 
 test("deal_ref: gueltiger offener Stub wird genommen, kein E-Mail-Lookup; ungueltig/belegt -> Fallback", async () => {
