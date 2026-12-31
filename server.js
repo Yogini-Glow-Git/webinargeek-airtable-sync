@@ -12,6 +12,7 @@ import { findOneByField, findAllByField, createRecord, updateRecord, deleteRecor
 import { processQuizLead, confirmQuizLead, getQuizResult, unsubscribeQuizLead, offeneTermineFormel, LEADS_TABLE as QUIZ_LEADS_TABLE } from "./lib/quizLead.js";
 import { quizPlunkDeps } from "./lib/quizPlunk.js";
 import { cleanupDays, deleteQuizContact, openLeadsFormula, previewCleanup, runCleanup, scheduleCleanup } from "./lib/quizCleanup.js";
+import { CALLS_TABLE as FOLLOWUP_TABLE, OPEN_FORMULA as FOLLOWUP_OPEN, runFollowupMails, scheduleFollowupMails } from "./lib/followupMail.js";
 import { processWaitlistLead, sendToMailTarget, redact as redactWaitlist, LEADS_TABLE as WAITLIST_LEADS_TABLE } from "./lib/waitlistLead.js";
 import { MAIL_MODES, mailDeps, scheduleMails } from "./lib/plunkMails.js";
 import { ATTENDANCE_MODES, scheduleAttendance } from "./lib/attendance.js";
@@ -57,6 +58,8 @@ const {
   // Verschickte Plunk-Mails -> Feld "Mails" in der Airtable-Tabelle Personen, alle 15 Minuten.
   // PLUNK_MAILS_MODE: "off" (Default) | "shadow" (liest und zaehlt, schreibt NICHTS) | "live".
   PLUNK_MAILS_MODE = "off",
+  // Sophias Knopf "E-Mail nach dem Gespraech": "off" (Default) | "live". Antwortadresse: FOLLOWUP_REPLY_TO.
+  FOLLOWUP_MAIL_MODE = "off",
   // PLUNK_ATTENDANCE_MODE: "off" (Default) | "shadow" (liest und zaehlt, schreibt NICHTS) | "live".
   PLUNK_ATTENDANCE_MODE = "off",
   // "true": Teilnehmerinnen, die Plunk noch nicht kennt, als abonnierte Kontakte anlegen. Default: auslassen.
@@ -644,6 +647,17 @@ app.post("/register-waitlist-lead", async (req, res) => {
     return res.status(500).json({ error: "processing failed" });
   }
 });
+
+if (FOLLOWUP_MAIL_MODE.trim().toLowerCase() === "live") {
+  const deps = {
+    listOpen: () => listByFormula(FOLLOWUP_TABLE, FOLLOWUP_OPEN),
+    getLead: (id) => getRecord("Leads", id),
+    updateCall: (id, fields) => updateRecord(FOLLOWUP_TABLE, id, fields),
+    alert: alertFailure,
+  };
+  scheduleFollowupMails(() => runFollowupMails({ deps }), { alert: alertFailure });
+}
+console.log(`[followup-mail] ${FOLLOWUP_MAIL_MODE}`);
 
 app.listen(PORT, () => {
   console.log(`WebinarGeek-Airtable-Sync laeuft auf Port ${PORT}`);
