@@ -242,3 +242,7 @@ Alle 15 Minuten: Live-Teilnehmerinnen des Shift-Webinars der letzten 72 Stunden 
 | `PLUNK_ATTENDANCE_MODE` | `off` (Default), `shadow` (zählt nur), `live` |
 | `PLUNK_ATTENDANCE_CREATE` | `true` legt unbekannte Adressen als abonnierte Kontakte an, sonst werden sie ausgelassen |
 | `PLUNK_ATTENDANCE_WINDOW_HOURS` | nur im Shadow-Modus: größeres Lesefenster zum Prüfen |
+
+## Shift-Anmeldung an Plunk
+
+`PLUNK_SIGNUP_MODE=live`: `/register-lead` meldet Shift-Anmeldungen als Event `webinar_angemeldet` an Plunk, aber nur, wenn die Seite `consent_version` (`shift-…`) mitschickt. Shift bekommt dann keine Easy2-Tags mehr.

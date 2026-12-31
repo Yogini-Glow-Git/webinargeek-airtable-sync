@@ -15,6 +15,7 @@ import { cleanupDays, deleteQuizContact, openLeadsFormula, previewCleanup, runCl
 import { processWaitlistLead, sendToMailTarget, redact as redactWaitlist, LEADS_TABLE as WAITLIST_LEADS_TABLE } from "./lib/waitlistLead.js";
 import { MAIL_MODES, mailDeps, scheduleMails } from "./lib/plunkMails.js";
 import { ATTENDANCE_MODES, scheduleAttendance } from "./lib/attendance.js";
+import { sendSignup } from "./lib/signup.js";
 import { linkDuplicateLeadsByEmail } from "./lib/duplicates.js";
 import { processCheckoutOrder, processCheckoutPaid, processCheckoutInvoice, getCheckoutOrderState, getIndividualPlan } from "./lib/checkoutOrders.js";
 import { checkoutDeps } from "./lib/checkoutDeps.js";
@@ -343,7 +344,7 @@ app.post("/register-lead", async (req, res) => {
     }
   }
 
-  const { firstname, email, utm, funnel } = req.body || {};
+  const { firstname, email, utm, funnel, consent_version: consentVersion } = req.body || {};
   const cleanEmail = (email || "").trim();
   if (!cleanEmail) {
     return res.status(400).json({ error: "email fehlt" });
@@ -370,7 +371,18 @@ app.post("/register-lead", async (req, res) => {
       { utm, funnel: funnelConfig.key }
     );
     console.log(`[register-lead] ok:`, result);
-    return res.status(200).json({ ok: true, ...result });
+    // Die Anmeldung steht. Ein Plunk-Fehler darf sie nicht kippen.
+    let plunk;
+    if (process.env.PLUNK_SIGNUP_MODE === "live" && result.funnel === "shift" && result.broadcastDate) {
+      try {
+        plunk = await sendSignup({ email: cleanEmail, firstname, broadcastDate: result.broadcastDate, utm, consentVersion });
+        console.log(`[register-lead] plunk:`, JSON.stringify(plunk));
+      } catch (err) {
+        await alertFailure("Webinar-Anmeldung steht, aber nicht in Plunk (Nachfass-Mails fehlen)", { error: redactWaitlist(err?.message) });
+        plunk = { failed: true };
+      }
+    }
+    return res.status(200).json({ ok: true, ...result, ...(plunk ? { plunk } : {}) });
   } catch (err) {
     await alertFailure(`Registrierung ueber Landing Page (register-lead, funnel ${funnelConfig.key}) fehlgeschlagen`, {
       email: cleanEmail,
