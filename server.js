@@ -14,6 +14,7 @@ import { quizPlunkDeps } from "./lib/quizPlunk.js";
 import { cleanupDays, deleteQuizContact, openLeadsFormula, previewCleanup, runCleanup, scheduleCleanup } from "./lib/quizCleanup.js";
 import { processWaitlistLead, sendToMailTarget, redact as redactWaitlist, LEADS_TABLE as WAITLIST_LEADS_TABLE } from "./lib/waitlistLead.js";
 import { MAIL_MODES, mailDeps, scheduleMails } from "./lib/plunkMails.js";
+import { ATTENDANCE_MODES, scheduleAttendance } from "./lib/attendance.js";
 import { linkDuplicateLeadsByEmail } from "./lib/duplicates.js";
 import { processCheckoutOrder, processCheckoutPaid, processCheckoutInvoice, getCheckoutOrderState, getIndividualPlan } from "./lib/checkoutOrders.js";
 import { checkoutDeps } from "./lib/checkoutDeps.js";
@@ -55,6 +56,12 @@ const {
   // Verschickte Plunk-Mails -> Feld "Mails" in der Airtable-Tabelle Personen, alle 15 Minuten.
   // PLUNK_MAILS_MODE: "off" (Default) | "shadow" (liest und zaehlt, schreibt NICHTS) | "live".
   PLUNK_MAILS_MODE = "off",
+  // PLUNK_ATTENDANCE_MODE: "off" (Default) | "shadow" (liest und zaehlt, schreibt NICHTS) | "live".
+  PLUNK_ATTENDANCE_MODE = "off",
+  // "true": Teilnehmerinnen, die Plunk noch nicht kennt, als abonnierte Kontakte anlegen. Default: auslassen.
+  PLUNK_ATTENDANCE_CREATE = "",
+  // Nur im Shadow-Modus: weiter zurueck lesen als 72 Stunden, zum Pruefen mit alten Terminen.
+  PLUNK_ATTENDANCE_WINDOW_HOURS = "",
   // Yoga-Business-Quiz (dein-test.yogini-glow.de) -> Leads. Ohne QUIZ_SECRET ist der Endpoint zu (503).
   // QUIZ_LEADS_MODE: "off" | "shadow" (schreibt NICHTS) | "live" (Default).
   QUIZ_SECRET,
@@ -583,6 +590,13 @@ console.log(`[quiz-loeschung] ${CLEANUP_DAYS ? `an, nach ${CLEANUP_DAYS} Tagen` 
 const MAILS_MODE = MAIL_MODES.includes(PLUNK_MAILS_MODE) ? PLUNK_MAILS_MODE : "off";
 if (MAILS_MODE !== "off") scheduleMails({ mode: MAILS_MODE, deps: mailDeps({ doiTemplate: QUIZ_DOI_TEMPLATE }), alert: alertFailure });
 console.log(`[mail-verlauf] ${MAILS_MODE}`);
+
+/* ============================================================
+   WEBINAR-TEILNAHME  (WebinarGeek -> Plunk, nur Shift)
+   ============================================================ */
+const ATTENDANCE_MODE = ATTENDANCE_MODES.includes(PLUNK_ATTENDANCE_MODE) ? PLUNK_ATTENDANCE_MODE : "off";
+if (ATTENDANCE_MODE !== "off") scheduleAttendance({ mode: ATTENDANCE_MODE, webinarId: resolveFunnel("shift").webinarId, createUnknown: PLUNK_ATTENDANCE_CREATE === "true", windowHours: Number(PLUNK_ATTENDANCE_WINDOW_HOURS), alert: alertFailure });
+console.log(`[teilnahme] ${ATTENDANCE_MODE}`);
 
 /* ============================================================
    WARTELISTE  (warteliste.yogini-glow.de -> Leads, danach Mailtool)

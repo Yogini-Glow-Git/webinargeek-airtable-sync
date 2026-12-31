@@ -232,3 +232,13 @@ Der Service meldet Termin- und Kaufstand an Plunk, damit die Wartelisten-Serie n
 - Aktiver Termin: nicht abgesagt und höchstens 30 Tage her. Easy2-Termine ohne `termin_status` und Wiedervorlagen in der Zukunft zählen mit.
 - Plunk-Fehler lösen `alertFailure` aus, Buchung und Bestellung laufen weiter. Nachholen mit `node scripts/plunk-abgleich.js` (Probelauf) und `--schreiben`.
 - Stornierte Käufe setzen nichts zurück, die Serie bleibt gestoppt.
+
+## Webinar-Teilnahme an Plunk
+
+Alle 15 Minuten: Live-Teilnehmerinnen des Shift-Webinars der letzten 72 Stunden bei WebinarGeek abfragen und je Termin einmal als Event `webinar_teilgenommen` melden (Feld `webinare_teilgenommen`). Abgemeldete bekommen kein Event.
+
+| Variable | Werte |
+|---|---|
+| `PLUNK_ATTENDANCE_MODE` | `off` (Default), `shadow` (zählt nur), `live` |
+| `PLUNK_ATTENDANCE_CREATE` | `true` legt unbekannte Adressen als abonnierte Kontakte an, sonst werden sie ausgelassen |
+| `PLUNK_ATTENDANCE_WINDOW_HOURS` | nur im Shadow-Modus: größeres Lesefenster zum Prüfen |
